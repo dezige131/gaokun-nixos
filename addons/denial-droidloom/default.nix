@@ -38,7 +38,7 @@ let
 
   gaokun3MesaPkg = import ./pkgs/mesa-gaokun3.nix { inherit pkgs; };
 
-  gaokun3Sources = pkgs.callPackage (self + "/pkgs/sources.nix") { };
+  gaokun3Sources = pkgs.gaokun3Sources or (pkgs.callPackage (self + "/pkgs/sources.nix") { });
   baseConfigFile =
     if builtins.pathExists (self + "/pkgs/kernel/gaokun3.config") then
       self + "/pkgs/kernel/gaokun3.config"
@@ -47,8 +47,10 @@ let
   baseKernelPatch =
     if builtins.pathExists (self + "/pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch") then
       self + "/pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch"
+    else if builtins.pathExists (self + "/pkgs/patches/0001-fpcmd-fte7001-retry.patch") then
+      self + "/pkgs/patches/0001-fpcmd-fte7001-retry.patch"
     else
-      self + "/pkgs/patches/0001-fpcmd-fte7001-retry.patch";
+      null;
   binderKernel = import ./pkgs/kernel-binder.nix {
     inherit pkgs baseConfigFile baseKernelPatch;
     kernelSrc = gaokun3Sources.linux;

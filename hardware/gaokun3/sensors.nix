@@ -19,8 +19,11 @@
 
   services.udev.extraRules = ''
     SUBSYSTEM=="misc", KERNEL=="fastrpc-*", OWNER="fastrpc", GROUP="fastrpc", MODE="0660"
-    # Enable Qualcomm SSC accelerometer on SC8280XP SDSP
-    SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel"
+    # Enable Qualcomm SSC accelerometer on SC8280XP SDSP with Gaokun3 axis mount matrix.
+    # Raw SSC reports Android coordinates (+X=camera/native-right, +Y=native-top, +Z=out-of-screen);
+    # rotating 180° around Z aligns it with iio-sensor-proxy orientation.c so normal landscape
+    # reports right-up (Rotate270), upright portrait reports normal (0°), and face-up reports +Z.
+    SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp*", ENV{IIO_SENSOR_PROXY_TYPE}+="ssc-accel", ENV{ACCEL_MOUNT_MATRIX}="-1, 0, 0; 0, -1, 0; 0, 0, 1"
   '';
 
   # NOTE: Linux 7.4 builds CONFIG_QCOM_PD_MAPPER=m (qcom_pd_mapper, with

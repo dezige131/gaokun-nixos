@@ -2,11 +2,24 @@
   lib,
   pkgs,
   nixpkgs,
+  gaokun3-linux ? null,
+  libfprint-gaokun-src ? null,
+  gaokun3-drivers ? null,
   ...
 }:
 
 let
   hasLocalInstall = builtins.pathExists ./local-install.nix;
+  gaokun3LinuxMakefile =
+    if gaokun3-linux != null && builtins.pathExists "${gaokun3-linux}/Makefile" then
+      pkgs.writeTextDir "Makefile" (
+        lib.concatStringsSep "\n" (
+          lib.take 10 (lib.splitString "\n" (builtins.readFile "${gaokun3-linux}/Makefile"))
+        )
+        + "\n"
+      )
+    else
+      null;
 in
 {
   imports = [
@@ -300,10 +313,19 @@ in
     # Keep the graphical installer only on Live USB media; omit it from installed systems.
     ++ lib.optional (!hasLocalInstall) pkgs.calamares-gaokun3;
 
-  # Keep the exact pinned nixpkgs source tree and all NixOS offline build tools
-  # inside the image's /nix/store so Calamares offline installation works even
-  # with zero internet access and empty Nix tarball cache.
+  # Keep the exact pinned nixpkgs source tree, small driver inputs, and a tiny
+  # kernel Makefile header (never the ~1.2 GB full kernel tree) inside the Live
+  # image's /nix/store so Calamares offline installation works with zero network.
   environment.etc."gaokun3-nixpkgs-src".source = nixpkgs;
+  environment.etc."gaokun3-linux-makefile" = lib.mkIf (!hasLocalInstall && gaokun3LinuxMakefile != null) {
+    source = gaokun3LinuxMakefile;
+  };
+  environment.etc."gaokun3-libfprint-src" = lib.mkIf (!hasLocalInstall && libfprint-gaokun-src != null) {
+    source = libfprint-gaokun-src;
+  };
+  environment.etc."gaokun3-drivers-src" = lib.mkIf (!hasLocalInstall && gaokun3-drivers != null) {
+    source = gaokun3-drivers;
+  };
   nix.registry.nixpkgs.flake = nixpkgs;
   system.extraDependencies = with pkgs; [
     stdenvNoCC

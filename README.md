@@ -2,7 +2,7 @@
 
 华为 MateBook E Go 2022/2023（`gaokun3` / Snapdragon 8cx Gen 3 `SC8280XP` / `aarch64-linux`）的 NixOS 硬件移植、可启动 Live/安装镜像构建脚本，以及按需引入的可选扩展与第三方应用打包。
 
-> **设计原则**：主 `flake.nix` 与 Live/安装镜像**仅包含基础系统、硬件驱动与图形安装器**（仅依赖 `nixpkgs`），**默认不打包任何第三方代理软件或可选扩展**；`addons/` 与 `apps/` 下的组件均为独立子 Flake，由用户按需自行接入。
+> **设计原则**：主 `flake.nix` 与 Live/安装镜像**仅包含基础系统、硬件驱动与图形安装器**（通过 Flake Inputs 原生追踪 `nixpkgs`、`gaokun3/linux` `dev`、`gaokun3/libfprint-gaokun` 与 `BaLuoBiYa/gaokun3-drivers`），**默认不打包任何第三方代理软件或可选扩展**；`addons/` 与 `apps/` 下的组件均为独立子 Flake，由用户按需自行接入。
 
 ---
 
@@ -10,7 +10,7 @@
 
 ```text
 .
-├── flake.nix                       # 主 Flake（仅基础系统、硬件模块与 Live/安装镜像，只依赖 nixpkgs）
+├── flake.nix                       # 主 Flake（基础系统、硬件模块、追踪 dev 内核与 Live/安装镜像）
 ├── flake.lock
 ├── AGENTS.md                       # 仓库移植与打包规范
 ├── hardware/
@@ -21,8 +21,9 @@
 │       ├── firmware.nix            # 设备固件与 DSP 镜像
 │       ├── audio.nix               # PipeWire / WirePlumber / ALSA UCM
 │       ├── bluetooth-wifi.nix      # QCA 蓝牙 BDADDR 修补与 ath11k 稳定 MAC
-│       ├── sensors.nix             # qrtr-ns / hexagonrpcd / iio-sensor-proxy
+│       ├── sensors.nix             # qrtr-ns / hexagonrpcd / iio-sensor-proxy 与自动旋转矩阵
 │       ├── touchscreen.nix         # Himax HX83121A 触控假死自愈看门狗（保留 IDLE 省电）
+│       ├── stylus.nix              # Huawei M-Pencil 手写笔（himax_hx83121a_pen + gk3pend）
 │       ├── video-camera.nix        # Iris 视频硬解、libcamera 与 PipeWire 相机插件
 │       └── fingerprint.nix         # fprintd + libfprint-gaokun（FTE7001 / GDIX5125）
 ├── hosts/
@@ -32,10 +33,9 @@
 ├── pkgs/                           # 设备核心包（按类别清晰分层）
 │   ├── default.nix                 # Overlay 统一出口
 │   ├── sources.nix                 # 上游源码、固件与 UEFI 组件清单（固定哈希）
-│   ├── kernel/                     # Linux 7.4 EL2/KVM 内核、配置与内核补丁
+│   ├── kernel/                     # Linux Gaokun3 EL2/KVM 内核与配置（追踪 gaokun3/linux dev）
 │   │   ├── default.nix
-│   │   ├── gaokun3.config
-│   │   └── patches/
+│   │   └── gaokun3.config
 │   ├── boot/                       # EL2 引导链资产打包（slbounce / qebspil / tcblaunch / Visor）
 │   │   └── gaokun3-el2-assets.nix
 │   ├── firmware/                   # 固件、ALSA UCM、SDSP 传感器配置与蓝牙 BDADDR 修补器
@@ -43,9 +43,10 @@
 │   │   ├── gaokun3-sensors-config.nix
 │   │   ├── gaokun3-ucm-conf.nix
 │   │   └── patch-nvm-bdaddr.nix
-│   ├── drivers/                    # 用户态硬件驱动与补丁库（传感器 / 硬解 / 指纹 / 相机）
+│   ├── drivers/                    # 用户态硬件驱动与补丁库（传感器 / 手写笔 / 硬解 / 指纹 / 相机）
 │   │   ├── hexagonrpc-gaokun.nix
 │   │   ├── libssc-gaokun.nix
+│   │   ├── gk3pend.nix
 │   │   ├── pd-mapper.nix
 │   │   ├── qcom-va-driver.nix
 │   │   ├── libfprint-gaokun.nix
@@ -71,10 +72,10 @@
 
 - **直启 EL2 / KVM**：通过 `Visor` + `qebspil` + `slbounce` + `tcblaunch` 进入 EL2 VHE，启用硬件 PAC、`/dev/kvm` 与 `libvirt`/`QEMU`。
 - **完整硬件适配**：
-  - **显示与触控**：BOE/CSOT `HX83121A` 120Hz DSC 屏；`gaokun3-touch-watchdog` 保留触控 IC 省电 IDLE（`idle_ms = 3000`），偶发无帧假死时自动通过 `inplace_reset` 约 150ms 无闪烁原地恢复。
+  - **显示、触控与手写笔**：BOE/CSOT `HX83121A` 120Hz DSC 屏；`gaokun3-touch-watchdog` 保留触控 IC 省电 IDLE（`idle_ms = 3000`），偶发无帧假死时自动通过 `inplace_reset` 约 150ms 无闪烁原地恢复；内核启用 `CONFIG_TOUCHSCREEN_HIMAX_HX83121A_PEN=m` 配合 `gk3pend` 支持华为 M-Pencil 二/三代（压感、倾斜、侧边双击切换橡皮擦、磁吸自动配对与电量上报）。
   - **前后置摄像头**：`gaokun3/libcamera-gaokun`（`qcom-ife` ISP）+ 补丁版 PipeWire `libspa-libcamera`（补齐 `SPA_FORMAT_VIDEO_framerate` 输出，兼容 Linux 与 Droidloom）。
-  - **指纹识别**：支持 FocalTech `FTE7001` 与 Goodix `GDIX5125`（含内核重试补丁与 `libfprint` 原生适配补丁）。
-  - **音频 / 无线 / 传感器 / 硬解**：ALSA UCM、`ath11k` 稳定 MAC、QCA 蓝牙 BDADDR、SDSP FastRPC（`hexagonrpcd` + `libssc` + `iio-sensor-proxy`）、`qcom-va-driver` 视频硬解。
+  - **指纹识别**：直接追踪官方 `gaokun3/linux` `dev` 与 `gaokun3/libfprint-gaokun`，原生支持 FocalTech `FTE7001` 与 Goodix `GDIX5125`（无需额外临时补丁）。
+  - **音频 / 无线 / 传感器 / 硬解**：ALSA UCM、`ath11k` 稳定 MAC、QCA 蓝牙 BDADDR、SDSP FastRPC（`hexagonrpcd` + `libssc` + 修复早期 Claim 竞态与 `ACCEL_MOUNT_MATRIX` 轴向的 `iio-sensor-proxy`，修复自动旋转）、`qcom-va-driver` 视频硬解。
 - **开箱即用安装体验**：Live U 盘镜像预装定制 Calamares 图形安装器，支持国内 Nix 二进制缓存换源、离线直接复用预编译内核安装到内置 NVMe，无需在平板上现场编内核；SDDM 登录界面内置 `plasma-keyboard` 触控虚拟键盘。
 
 ---
@@ -128,9 +129,8 @@ sudo ./scripts/build-image.sh "$TOPLEVEL" . ./out nixos-gaokun3-live
 ### 内核与补丁
 | 组件 | 上游仓库 | 当前基线 / 说明 |
 | --- | --- | --- |
-| **Linux 7.4 Gaokun3 内核** | [gaokun3-dev/linux](https://github.com/gaokun3-dev/linux) | `1d156293`（基于 Linux 7.4.0，含 common + desktop + EL2 补丁、BBRv3 与 BORE 调度器） |
-| **Gaokun3 内核补丁集** | [gaokun3-dev/linux-patches](https://github.com/gaokun3-dev/linux-patches) | 补丁上游源码（Himax 触控/面板、qcom-ife 相机、音频、EL2、Android/Binder 配置参考） |
-| **Gaokun3 桌面发行内核** | [gaokun3/linux](https://github.com/gaokun3/linux) | 参考其 `fpcmd` FocalTech FTE7001 寄存器读取重试补丁（`pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch`） |
+| **Gaokun3 桌面内核（`dev`）** | [gaokun3/linux](https://github.com/gaokun3/linux) | 通过 Flake Input `gaokun3-linux` 自动追踪 `dev` 分支（基于 Linux 7.4，含正式合入的 FTE7001 重试修复、`himax_hx83121a_pen` 手写笔驱动、EL2、BBRv3 与 BORE 调度器） |
+| **Gaokun3 内核补丁集** | [gaokun3-dev/linux-patches](https://github.com/gaokun3-dev/linux-patches) | 补丁上游源码（Himax 触控/面板/手写笔、qcom-ife 相机、音频、EL2、Android/Binder 配置参考） |
 
 ### 固件、板级配置与 EL2 引导链
 | 组件 | 上游仓库 | 当前基线 / 说明 |
@@ -146,7 +146,8 @@ sudo ./scripts/build-image.sh "$TOPLEVEL" . ./out nixos-gaokun3-live
 | --- | --- | --- |
 | **相机驱动（ISP）** | [gaokun3/libcamera-gaokun](https://github.com/gaokun3/libcamera-gaokun) | `v0.8.0-gaokun3`（支持 SC8280XP `qcom-ife` 硬件 ISP、后置 `ov13b10` 与前置 `hi846`） |
 | **PipeWire 相机插件** | [PipeWire](https://gitlab.freedesktop.org/pipewire/pipewire) | 基于 `nixpkgs` PipeWire 源码单独编译 `libspa-libcamera.so`，附加帧率通告补丁（`pkgs/drivers/patches/0001-spa-libcamera-advertise-framerate.patch`） |
-| **指纹驱动** | [gaokun3/libfprint-gaokun](https://github.com/gaokun3/libfprint-gaokun) | `50372c2d` + FocalTech FTE7001 原生检测补丁（`pkgs/drivers/patches/0001-libfprint-fte7001-native.patch`） |
+| **指纹驱动** | [gaokun3/libfprint-gaokun](https://github.com/gaokun3/libfprint-gaokun) | 通过 Flake Input `libfprint-gaokun-src` 自动追踪官方 `v1.94.10-gaokun3` 分支（已原生合入 FocalTech FTE7001 与 Goodix GDIX5125 支持） |
+| **M-Pencil 手写笔守护进程** | [BaLuoBiYa/gaokun3-drivers](https://github.com/BaLuoBiYa/gaokun3-drivers) | 通过 Flake Input `gaokun3-drivers` 自动追踪 `stylus/gk3pend`（Wayland 原生 `-rot 0` + 侧边双击切换橡皮擦 + 自动配对与电量上报） |
 | **SDSP / 传感器通信栈** | [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc) · [linux-msm/qrtr](https://github.com/linux-msm/qrtr) · [linux-msm/pd-mapper](https://github.com/linux-msm/pd-mapper) · [libssc](https://codeberg.org/DylanVanAssche/libssc) | `hexagonrpc v0.5.0`、`qrtr v1.2`、`pd-mapper v1.2`、`libssc 0.4.4`（配合 `iio-sensor-proxy` 提供自动旋转与环境光） |
 | **视频硬件加速** | [radxa-pkg/qcom-va-driver](https://github.com/radxa-pkg/qcom-va-driver) | `v1.2.0`（高通 V4L2 M2M VA-API 视频编解码驱动） |
 | **图形安装器基础** | [NixOS/calamares-nixos-extensions](https://github.com/NixOS/calamares-nixos-extensions) | 复用 NixOS 官方 Calamares 品牌与框架，定制换源页与 EL2 离线安装后端 |

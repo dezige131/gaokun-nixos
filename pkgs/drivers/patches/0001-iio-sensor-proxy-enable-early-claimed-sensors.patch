@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: gaokun-nixos <noreply@gaokun-nixos.local>
+Date: Fri, 25 Dec 2026 00:00:00 +0800
+Subject: [PATCH] Start polling sensors claimed while name_acquired_handler is probing
+
+When using libssc (Qualcomm SSC over QRTR/QMI), find_sensors() and
+driver_open() run nested GLib main loop iterations via *_new_sync().
+If an already-running D-Bus client (such as a Wayland compositor) watches
+NameOwnerChanged and calls ClaimAccelerometer() during that window, the
+client is added to data->clients[i] before DEVICE_FOR_TYPE(i) is opened,
+leaving polling permanently disabled because subsequent Claim calls see
+g_hash_table_size(ht) > 1.
+
+Initialize sensor_startup_dbus_invocations_delayed[] in bus_acquired_handler(),
+guard client_release()/handle_generic_method_call() on DEVICE_FOR_TYPE() != NULL,
+and start polling in name_acquired_handler() whenever clients have already
+claimed a newly opened sensor (matching the hotplug path in sensor_changes()).
+---
+ src/iio-sensor-proxy.c | 20 +++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 1111111..2222222 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -424,6 +424,7 @@ client_release (SensorData            *data,
+ 	g_hash_table_remove (ht, sender);
+ 
+ 	if (driver_type_exists (data, driver_type) &&
++	    DEVICE_FOR_TYPE(driver_type) != NULL &&
+ 	    g_hash_table_size (ht) == 0) {
+ 		SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 		driver_set_polling (sensor_device, FALSE);
+@@ -522,7 +523,8 @@ handle_generic_method_call (SensorData            *data,
+ 							   NULL);
+ 		g_hash_table_insert (ht, g_strdup (sender), GUINT_TO_POINTER (watch_id));
+ 
+-		if (driver_type_exists (data, driver_type)) {
++		if (driver_type_exists (data, driver_type) &&
++		    DEVICE_FOR_TYPE(driver_type) != NULL) {
+ 			SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 
+ 			/* No other clients for this sensor? Start it */
+@@ -742,8 +744,10 @@ bus_acquired_handler (GDBusConnection *connection,
+ 	/* Initialize DBus clients hash table before DBus is fully exposed */
+ 	data->client = g_udev_client_new (subsystems);
+ 
+-	for (guint i = 0; i < NUM_SENSOR_TYPES; i++)
++	for (guint i = 0; i < NUM_SENSOR_TYPES; i++) {
+ 		data->clients[i] = create_clients_hash_table ();
++		data->sensor_startup_dbus_invocations_delayed[i] = g_ptr_array_new ();
++	}
+ 
+ 	data->connection = g_object_ref (connection);
+ }
+@@ -765,8 +769,6 @@ name_acquired_handler (GDBusConnection *connection,
+ 	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
+ 		SensorDevice *sensor_device;
+ 
+-		data->sensor_startup_dbus_invocations_delayed[i] = g_ptr_array_new ();
+-
+ 		if (!driver_type_exists (data, i))
+ 			continue;
+ 
+@@ -779,6 +781,14 @@ name_acquired_handler (GDBusConnection *connection,
+ 		}
+ 
+ 		DEVICE_FOR_TYPE(i) = sensor_device;
++
++		if (g_hash_table_size (data->clients[i]) > 0) {
++			/* A client claimed this sensor while find_sensors()/driver_open()
++			 * was still running; start polling now so initial readings arrive. */
++			data->sensor_startup_dbus_event_delayed[i] = TRUE;
++			driver_set_polling (sensor_device, TRUE);
++		}
+ 	}
+ 
+ 	if (!any_sensors_left (data))
+-- 
+2.47.0

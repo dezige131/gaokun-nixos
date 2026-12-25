@@ -1,6 +1,13 @@
+{
+  gaokun3-linux,
+  libfprint-gaokun-src,
+  gaokun3-drivers,
+}:
 final: prev:
 let
-  gaokun3Sources = prev.callPackage ./sources.nix { };
+  gaokun3Sources = prev.callPackage ./sources.nix {
+    inherit gaokun3-linux libfprint-gaokun-src gaokun3-drivers;
+  };
 in
 {
   inherit gaokun3Sources;
@@ -42,8 +49,18 @@ in
     sources = gaokun3Sources;
   };
 
-  iio-sensor-proxy-gaokun = prev.iio-sensor-proxy.override {
-    libssc = final.libssc-gaokun;
+  iio-sensor-proxy-gaokun =
+    (prev.iio-sensor-proxy.override {
+      libssc = final.libssc-gaokun;
+    }).overrideAttrs
+      (old: {
+        patches = (old.patches or [ ]) ++ [
+          ./drivers/patches/0001-iio-sensor-proxy-enable-early-claimed-sensors.patch
+        ];
+      });
+
+  gk3pend = prev.callPackage ./drivers/gk3pend.nix {
+    sources = gaokun3Sources;
   };
 
   qcom-va-driver = prev.callPackage ./drivers/qcom-va-driver.nix {
@@ -69,7 +86,7 @@ in
   # Graphical installer (Live USB only)
   calamares-gaokun3 = prev.callPackage ./installer/calamares-gaokun3.nix { };
 
-  # Linux 7.4 EL2/KVM kernel
+  # Linux Gaokun3 EL2/KVM kernel (tracks github:gaokun3/linux/dev)
   linux_gaokun3 = prev.callPackage ./kernel {
     sources = gaokun3Sources;
   };

@@ -528,18 +528,27 @@ def run():
     flake_target = f"path:{dst_flake}#gaokun3-calamares"
     subs_opt = " ".join(substituters)
 
+    override_map = {
+        "nixpkgs": pathlib.Path("/etc/gaokun3-nixpkgs-src"),
+        "gaokun3-linux": pathlib.Path("/etc/gaokun3-linux-makefile"),
+        "libfprint-gaokun-src": pathlib.Path("/etc/gaokun3-libfprint-src"),
+        "gaokun3-drivers": pathlib.Path("/etc/gaokun3-drivers-src"),
+    }
     override_args = []
-    local_nixpkgs = pathlib.Path("/etc/gaokun3-nixpkgs-src")
-    if local_nixpkgs.exists():
-        # Passing the real /nix/store/... path lets Nix recognize it as an
-        # already-valid store path (in both live store and pre-copied target
-        # store) without re-hashing or re-copying all 40,000 nixpkgs files.
-        override_args = [
-            "--override-input",
-            "nixpkgs",
-            f"path:{local_nixpkgs.resolve()}",
-            "--no-write-lock-file",
-        ]
+    for input_name, local_path in override_map.items():
+        if local_path.exists():
+            # Passing the real /nix/store/... path lets Nix recognize it as an
+            # already-valid store path (in both live store and pre-copied target
+            # store) without network fetches or re-hashing. For gaokun3-linux,
+            # #gaokun3-calamares reuses GAOKUN3_PREBUILT_KERNEL and only needs
+            # the 10-line Makefile header for version/modDirVersion.
+            override_args.extend([
+                "--override-input",
+                input_name,
+                f"path:{local_path.resolve()}",
+            ])
+    if override_args:
+        override_args.append("--no-write-lock-file")
 
     # Prepare a root-only (0700) build directory on RAM-backed /run (Nix forbids
     # world-writable directories like /tmp for build-dir).

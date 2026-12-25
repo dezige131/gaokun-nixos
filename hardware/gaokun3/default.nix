@@ -9,6 +9,7 @@
     ./bluetooth-wifi.nix
     ./sensors.nix
     ./touchscreen.nix
+    ./stylus.nix
     ./video-camera.nix
     ./fingerprint.nix
   ];

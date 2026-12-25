@@ -3,15 +3,32 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    gaokun3-linux = {
+      url = "github:gaokun3/linux/dev";
+      flake = false;
+    };
+    libfprint-gaokun-src = {
+      url = "github:gaokun3/libfprint-gaokun/v1.94.10-gaokun3";
+      flake = false;
+    };
+    gaokun3-drivers = {
+      url = "github:BaLuoBiYa/gaokun3-drivers";
+      flake = false;
+    };
   };
 
   outputs =
     {
       self,
       nixpkgs,
+      gaokun3-linux,
+      libfprint-gaokun-src,
+      gaokun3-drivers,
     }:
     let
-      gaokun3Overlay = import ./pkgs;
+      gaokun3Overlay = import ./pkgs {
+        inherit gaokun3-linux libfprint-gaokun-src gaokun3-drivers;
+      };
 
       mkGaokun3System =
         {
@@ -20,7 +37,13 @@
         nixpkgs.lib.nixosSystem {
           system = "aarch64-linux";
           specialArgs = {
-            inherit self nixpkgs;
+            inherit
+              self
+              nixpkgs
+              gaokun3-linux
+              libfprint-gaokun-src
+              gaokun3-drivers
+              ;
           };
           modules = [
             {
@@ -31,14 +54,16 @@
           ++ extraModules;
         };
 
-      # Cross-compile the Linux 7.4 kernel natively on x86_64-linux hosts so
+      # Cross-compile the Linux Gaokun3 kernel natively on x86_64-linux hosts so
       # image builds take minutes instead of compiling the kernel under QEMU.
       x86CrossKernel =
         let
           pkgsX86 = import nixpkgs {
             system = "x86_64-linux";
           };
-          sourcesX86 = pkgsX86.callPackage ./pkgs/sources.nix { };
+          sourcesX86 = pkgsX86.callPackage ./pkgs/sources.nix {
+            inherit gaokun3-linux libfprint-gaokun-src gaokun3-drivers;
+          };
         in
         pkgsX86.pkgsCross.aarch64-multiplatform.callPackage ./pkgs/kernel {
           sources = sourcesX86;
@@ -57,7 +82,7 @@
         #   sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
         gaokun3 = mkGaokun3System { };
 
-        # Offline/Calamares installation target: reuses the prebuilt Linux 7.4
+        # Offline/Calamares installation target: reuses the prebuilt Linux
         # EL2 kernel already present in /nix/store (passed via environment vars
         # with --impure) so graphical installation completes in minutes with
         # zero kernel compilation and zero internet downloads.
@@ -75,7 +100,7 @@
                   }:
                   pkgs.stdenvNoCC.mkDerivation {
                     pname = "linux-gaokun3";
-                    version = "7.4.0";
+                    version = pkgs.linux_gaokun3.version;
                     outputs = [
                       "out"
                       "modules"
@@ -124,7 +149,7 @@
         };
 
         # Accelerated image-build target for x86_64-linux build hosts:
-        # identical aarch64-linux NixOS system, with the Linux 7.4 kernel
+        # identical aarch64-linux NixOS system, with the Linux Gaokun3 kernel
         # cross-compiled on x86_64 -> aarch64.
         gaokun3-x86build = mkGaokun3System {
           extraModules = [
@@ -161,6 +186,7 @@
               hexagonrpc-gaokun
               libssc-gaokun
               iio-sensor-proxy-gaokun
+              gk3pend
               qcom-va-driver
               libfprint-gaokun
               fprintd-gaokun
@@ -168,12 +194,11 @@
               gaokun3-spa-plugins
               calamares-gaokun3
               ;
-            # Optional prebuild target for Droidloom's Linux 7.4 Rust Binder kernel
+            # Optional prebuild target for Droidloom's Linux Rust Binder kernel
             # (produces the exact same /nix/store path as addons/denial-droidloom).
             linux-gaokun3-binder = import ./addons/denial-droidloom/pkgs/kernel-binder.nix {
               inherit pkgs;
               baseConfigFile = ./pkgs/kernel/gaokun3.config;
-              baseKernelPatch = ./pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch;
               kernelSrc = pkgs.gaokun3Sources.linux;
             };
             toplevel = self.nixosConfigurations.gaokun3.config.system.build.toplevel;

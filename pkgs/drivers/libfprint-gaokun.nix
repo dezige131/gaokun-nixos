@@ -18,13 +18,9 @@ stdenv.mkDerivation {
   pname = "libfprint-gaokun";
   version = "1.94.10-gaokun3";
 
+  # Tracks official github:gaokun3/libfprint-gaokun/v1.94.10-gaokun3 (includes
+  # native TLMM GPIO61/62 detection for both FocalTech FTE7001 and Goodix GDIX5125).
   src = sources.libfprint-gaokun;
-
-  # Include gaokun3/libfprint-gaokun PR #1 (fpcmd/focaltech-native) for
-  # automatic TLMM GPIO61/62 detection of both FocalTech FTE7001 & Goodix GDIX5125.
-  patches = [
-    ./patches/0001-libfprint-fte7001-native.patch
-  ];
 
   nativeBuildInputs = [
     meson
@@ -53,7 +49,7 @@ stdenv.mkDerivation {
   ];
 
   meta = {
-    description = "libfprint with Huawei MateBook E Go (gaokun3) Goodix GDIX5125 fpcmd driver";
+    description = "libfprint with Huawei MateBook E Go (gaokun3) Goodix GDIX5125 and FocalTech FTE7001 fpcmd driver";
     homepage = "https://github.com/gaokun3/libfprint-gaokun";
     license = lib.licenses.lgpl21Plus;
     platforms = [ "aarch64-linux" ];

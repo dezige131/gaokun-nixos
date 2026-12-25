@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       update_inputs:
-        description: "编译前执行 nix flake update 拉取最新 nixos-unstable（翻车排查时可关闭以沿用仓库已锁版本）"
+        description: "编译前执行 nix flake update 拉取最新 nixos-unstable 与 gaokun3/linux dev 等上游（翻车排查时可关闭）"
         type: boolean
         default: true
       build_live_image:
@@ -49,11 +49,14 @@ defaults:
 
 jobs:
   prepare-lock:
-    name: Resolve Flake Inputs (Latest nixos-unstable)
+    name: Resolve Flake Inputs (nixos-unstable + gaokun3/linux dev)
     runs-on: ubuntu-latest
     outputs:
       nixpkgs_rev: ${{ steps.resolve.outputs.nixpkgs_rev }}
       nixpkgs_date: ${{ steps.resolve.outputs.nixpkgs_date }}
+      kernel_rev: ${{ steps.resolve.outputs.kernel_rev }}
+      libfprint_rev: ${{ steps.resolve.outputs.libfprint_rev }}
+      drivers_rev: ${{ steps.resolve.outputs.drivers_rev }}
       lock_changed: ${{ steps.resolve.outputs.lock_changed }}
     steps:
       - name: Checkout repository
@@ -83,6 +86,9 @@ jobs:
 
           NIXPKGS_REV=$(jq -r '.nodes.nixpkgs.locked.rev' flake.lock)
           NIXPKGS_TS=$(jq -r '.nodes.nixpkgs.locked.lastModified // 0' flake.lock)
+          KERNEL_REV=$(jq -r '.nodes."gaokun3-linux".locked.rev // "unknown"' flake.lock)
+          LIBFPRINT_REV=$(jq -r '.nodes."libfprint-gaokun-src".locked.rev // "unknown"' flake.lock)
+          DRIVERS_REV=$(jq -r '.nodes."gaokun3-drivers".locked.rev // "unknown"' flake.lock)
           if [[ "$NIXPKGS_TS" =~ ^[0-9]+$ && "$NIXPKGS_TS" -gt 0 ]]; then
             NIXPKGS_DATE=$(date -u -d "@${NIXPKGS_TS}" "+%Y-%m-%d %H:%M UTC")
           else
@@ -99,8 +105,11 @@ jobs:
 
           echo "nixpkgs_rev=${NIXPKGS_REV}" >> "$GITHUB_OUTPUT"
           echo "nixpkgs_date=${NIXPKGS_DATE}" >> "$GITHUB_OUTPUT"
+          echo "kernel_rev=${KERNEL_REV}" >> "$GITHUB_OUTPUT"
+          echo "libfprint_rev=${LIBFPRINT_REV}" >> "$GITHUB_OUTPUT"
+          echo "drivers_rev=${DRIVERS_REV}" >> "$GITHUB_OUTPUT"
           echo "lock_changed=${LOCK_CHANGED}" >> "$GITHUB_OUTPUT"
-          echo "Resolved nixpkgs: ${NIXPKGS_REV} (${NIXPKGS_DATE}), lock_changed=${LOCK_CHANGED}"
+          echo "Resolved nixpkgs=${NIXPKGS_REV} (${NIXPKGS_DATE}), kernel(dev)=${KERNEL_REV}, libfprint=${LIBFPRINT_REV}, drivers=${DRIVERS_REV}, lock_changed=${LOCK_CHANGED}"
 
       - name: Upload resolved flake.lock
         uses: actions/upload-artifact@v7
@@ -311,6 +320,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/release-kernel
+          KVER=$(nix eval --raw .#packages.aarch64-linux.linux-gaokun3-binder.version)
           mapfile -t KPATHS < /tmp/kernel-paths.txt
           mapfile -t CLOSURE < <(nix-store -qR "${KPATHS[@]}")
           if (( ${#CLOSURE[@]} < 2 )); then
@@ -319,7 +329,8 @@ jobs:
           fi
           printf '%s\n' "${CLOSURE[@]}" > /tmp/release-kernel/linux-gaokun3-binder-store-paths.txt
 
-          NAR_ZST="/tmp/release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst"
+          NAR_NAME="linux-gaokun3-binder-${KVER}-aarch64.nar.zst"
+          NAR_ZST="/tmp/release-kernel/${NAR_NAME}"
           nix-store --export "${CLOSURE[@]}" | zstd -T0 -9 -o "$NAR_ZST"
           zstd -t "$NAR_ZST"
 
@@ -329,10 +340,10 @@ jobs:
             exit 1
           fi
 
-          (cd /tmp/release-kernel && sha256sum linux-gaokun3-binder-7.4.0-aarch64.nar.zst > linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256)
+          (cd /tmp/release-kernel && sha256sum "${NAR_NAME}" > "${NAR_NAME}.sha256")
           ls -lh /tmp/release-kernel
           cat /tmp/release-kernel/linux-gaokun3-binder-store-paths.txt
-          cat /tmp/release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256
+          cat "/tmp/release-kernel/${NAR_NAME}.sha256"
 
       - name: Upload prebuilt Binder kernel artifact
         uses: actions/upload-artifact@v7
@@ -422,13 +433,19 @@ jobs:
           fi
           NIXPKGS_REV="${{ needs.prepare-lock.outputs.nixpkgs_rev }}"
           NIXPKGS_DATE="${{ needs.prepare-lock.outputs.nixpkgs_date }}"
+          KERNEL_REV="${{ needs.prepare-lock.outputs.kernel_rev }}"
+          LIBFPRINT_REV="${{ needs.prepare-lock.outputs.libfprint_rev }}"
+          DRIVERS_REV="${{ needs.prepare-lock.outputs.drivers_rev }}"
 
           {
             echo "## Gaokun3 NixOS 构建产物 (\`${RELEASE_TARGET_SHA:0:7}\`)"
             echo ""
             echo "- **仓库提交**：\`${RELEASE_TARGET_SHA}\`"
             echo "- **nixpkgs 版本**：\`${NIXPKGS_REV}\`（${NIXPKGS_DATE}）"
-            echo "- **一致性保证**：本次发布的 Live 镜像、预编译 Binder 内核与附件 \`flake.lock\` 使用完全相同的 \`nixpkgs\` 锁版本。"
+            echo "- **gaokun3/linux (`dev`)**：\`${KERNEL_REV}\`"
+            echo "- **gaokun3/libfprint-gaokun**：\`${LIBFPRINT_REV}\`"
+            echo "- **BaLuoBiYa/gaokun3-drivers (`gk3pend`)**：\`${DRIVERS_REV}\`"
+            echo "- **一致性保证**：本次发布的 Live 镜像、预编译 Binder 内核与附件 \`flake.lock\` 使用完全相同的锁版本。"
             echo ""
             if ls /tmp/release-assets/nixos-gaokun3-live.img.zst* >/dev/null 2>&1; then
               echo "### 1. Live / Calamares 安装镜像"
@@ -454,13 +471,15 @@ jobs:
               fi
               echo ""
             fi
-            if [[ -f /tmp/release-assets/linux-gaokun3-binder-7.4.0-aarch64.nar.zst ]]; then
+            NAR_FILE=$(ls /tmp/release-assets/linux-gaokun3-binder-*-aarch64.nar.zst 2>/dev/null | head -n1 || true)
+            if [[ -n "$NAR_FILE" ]]; then
+              NAR_BASE=$(basename "$NAR_FILE")
               echo "### 2. 预编译 Droidloom Rust Binder 内核（免平板本地编译）"
-              echo "在安装完本版镜像、准备启用 \`addons/denial-droidloom\` 之前导入 Nix store，\`nixos-rebuild switch\` 将直接命中缓存、跳过约 40 分钟内核编译："
+              echo "在安装完本版镜像（或对齐 \`flake.lock\` 后）、准备启用 \`addons/denial-droidloom\` 之前导入 Nix store，\`nixos-rebuild switch\` 将直接命中缓存、跳过约 40 分钟内核编译："
               echo ""
               echo '```bash'
-              echo 'sha256sum -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256'
-              echo 'zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import'
+              echo "sha256sum -c ${NAR_BASE}.sha256"
+              echo "zstd -d -c ${NAR_BASE} | sudo nix-store --import"
               echo '```'
               echo ""
               echo "包含的 Nix Store 路径："

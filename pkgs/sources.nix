@@ -1,14 +1,28 @@
-# Pinned upstream sources for Huawei MateBook E Go 2022/2023 (gaokun3 / SC8280XP).
-# All tarballs and EFI assets use fixed-output fetchurl with verified SHA256 hashes.
-{ fetchurl }:
+# Upstream sources for Huawei MateBook E Go 2022/2023 (gaokun3 / SC8280XP).
+#
+# Actively tracked kernel and userspace driver repos (`gaokun3-linux` dev branch,
+# `libfprint-gaokun-src`, and `gaokun3-drivers`) are supplied via flake inputs so
+# `nix flake update` tracks upstream updates automatically via `flake.lock`.
+# Static firmware blobs, UEFI binaries, and release tarballs use fixed-output
+# fetchurl with verified SHA256 hashes.
+{
+  fetchurl,
+  gaokun3-linux,
+  libfprint-gaokun-src,
+  gaokun3-drivers,
+}:
 
 {
-  # Mainline Linux 7.4.0 kernel with gaokun3-dev/linux-patches (common + desktop + EL2)
-  linux = fetchurl {
-    name = "linux-7.4-gaokun3.tar.gz";
-    url = "https://github.com/gaokun3-dev/linux/archive/1d156293b9c73ad10f3e6d6c0ab0fbb600243266.tar.gz";
-    sha256 = "6d23e17a2f84e6de331e7d9dff3e6d7b9cd3580ab4f80b63301b9f7bc7bcedd1";
-  };
+  # Official gaokun3/linux dev branch (tracked by flake input `gaokun3-linux`)
+  linux = gaokun3-linux;
+
+  # Official gaokun3/libfprint-gaokun (Goodix GDIX5125 + FocalTech FTE7001,
+  # tracked by flake input `libfprint-gaokun-src`)
+  libfprint-gaokun = libfprint-gaokun-src;
+
+  # Huawei MateBook E Go userspace drivers (M-Pencil gk3pend daemon,
+  # tracked by flake input `gaokun3-drivers`)
+  inherit gaokun3-drivers;
 
   # Device firmware and SDSP companion RSCS.bin (gaokun3/firmware)
   firmware = fetchurl {
@@ -87,12 +101,6 @@
     name = "qcom-va-driver-1.2.0.tar.gz";
     url = "https://github.com/radxa-pkg/qcom-va-driver/archive/refs/tags/v1.2.0.tar.gz";
     sha256 = "9b0f42205e58bb2d68647da79eca999c21f96690f19609c8d47dfd418e695fc0";
-  };
-
-  libfprint-gaokun = fetchurl {
-    name = "libfprint-gaokun.tar.gz";
-    url = "https://github.com/gaokun3/libfprint-gaokun/archive/50372c2d3374d0d39d5721b9e0654bf243aa537f.tar.gz";
-    sha256 = "8e893d70dbb8654b46a11c105e77ee7cf90789cd9280b3478fef03c92d494184";
   };
 
   libcamera-gaokun = fetchurl {
