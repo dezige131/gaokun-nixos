@@ -94,6 +94,16 @@ in
         description = "Install the optional GPUI Droidloom manager window (droidloom-gui).";
       };
 
+      autoStart = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Automatically start the Droidloom Android container on graphical login.
+          Disabled by default so desktop login is not slowed down by Android cold boot;
+          start on demand via `droidloomctl start`, Droidloom GUI, or launching any Android app.
+        '';
+      };
+
       enableBinderKernel = lib.mkOption {
         type = lib.types.bool;
         default = true;
@@ -283,6 +293,7 @@ in
       systemd.user.services.droidloom = {
         enableDefaultPath = false;
         restartIfChanged = false;
+        wantedBy = lib.mkIf cfgDroidloom.autoStart [ "graphical-session.target" ];
       };
 
       systemd.user.services.droidloom-devices = {

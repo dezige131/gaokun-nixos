@@ -120,6 +120,7 @@ sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
 | `gaokun3.droidloom.enable` | `bool` | `false` | 启用 Droidloom 运行时、系统服务与必要内核模块 |
 | `gaokun3.droidloom.gapps` | `bool` | `false` | 包含 Google Play 服务（须在首次启动 Android 前决定） |
 | `gaokun3.droidloom.gui` | `bool` | `true` | 安装 `droidloom-gui` 图形管理窗口 |
+| `gaokun3.droidloom.autoStart` | `bool` | `false` | 图形登录后自动启动 Droidloom（默认关闭，避免登录桌面时冷启动安卓造成卡顿；按需运行 `droidloomctl start` 或打开应用即可启动） |
 | `gaokun3.droidloom.enableBinderKernel` | `bool` | `true` | 切换到带 Rust Binder + EROFS 的 Linux 7.4 内核 |
 | `gaokun3.mesa.useGaokun3Mesa` | `bool` | `false` | 启用 `gaokun3-dev/mesa` Turnip a6xx 补丁 |
 
