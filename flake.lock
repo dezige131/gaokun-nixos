@@ -1,5 +1,55 @@
 {
   "nodes": {
+    "gaokun3-drivers": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796349173,
+        "narHash": "sha256-ETWI/jEJ635rW5a9jIyE/SqSwTzx4lYN049lB8m6Ky4=",
+        "owner": "BaLuoBiYa",
+        "repo": "gaokun3-drivers",
+        "rev": "fd2599beb0f1c7d09fa71875c0b813551b2576bb",
+        "type": "github"
+      },
+      "original": {
+        "owner": "BaLuoBiYa",
+        "repo": "gaokun3-drivers",
+        "type": "github"
+      }
+    },
+    "gaokun3-linux": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798162459,
+        "narHash": "sha256-zH8LCYcJA3OR7PGXiFLVXm2L2o4q4DInOVYssH/p8+k=",
+        "owner": "gaokun3",
+        "repo": "linux",
+        "rev": "d26cabbd50f5e0830cbf9a6bb3ea6154d2fcc085",
+        "type": "github"
+      },
+      "original": {
+        "owner": "gaokun3",
+        "ref": "dev",
+        "repo": "linux",
+        "type": "github"
+      }
+    },
+    "libfprint-gaokun-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798162344,
+        "narHash": "sha256-8OdGS8BjZkMajCP/X5wPnVMh6RlGhCMRGG2PhHWlcgI=",
+        "owner": "gaokun3",
+        "repo": "libfprint-gaokun",
+        "rev": "b4cbbd63aa272876df2a744613b678811c83c96b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "gaokun3",
+        "ref": "v1.94.10-gaokun3",
+        "repo": "libfprint-gaokun",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1798133650,
@@ -18,6 +68,9 @@
     },
     "root": {
       "inputs": {
+        "gaokun3-drivers": "gaokun3-drivers",
+        "gaokun3-linux": "gaokun3-linux",
+        "libfprint-gaokun-src": "libfprint-gaokun-src",
         "nixpkgs": "nixpkgs"
       }
     }
