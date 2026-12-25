@@ -2,7 +2,7 @@
 
 华为 MateBook E Go 2022/2023（`gaokun3` / Snapdragon 8cx Gen 3 `SC8280XP` / `aarch64-linux`）的 NixOS 硬件移植、可启动 Live/安装镜像构建脚本，以及按需引入的可选扩展与第三方应用打包。
 
-> **设计原则**：主 `flake.nix` 与 Live/安装镜像**仅包含基础系统、硬件驱动与图形安装器**（通过 Flake Inputs 原生追踪 `nixpkgs`、`gaokun3/linux` `dev`、`gaokun3/libfprint-gaokun` 与 `BaLuoBiYa/gaokun3-drivers`），**默认不打包任何第三方代理软件或可选扩展**；`addons/` 与 `apps/` 下的组件均为独立子 Flake，由用户按需自行接入。
+> **设计原则**：主 `flake.nix` 与 Live/安装镜像**仅包含基础系统、硬件驱动与图形安装器**（通过 Flake Inputs 原生追踪 `nixpkgs`、`gaokun3/linux` `dev`、`gaokun3/libfprint-gaokun` 与 `gaokun3-dev/android_device_huawei_gaokun3`），**默认不打包任何第三方代理软件或可选扩展**；`addons/` 与 `apps/` 下的组件均为独立子 Flake，由用户按需自行接入。
 
 ---
 
@@ -147,7 +147,7 @@ sudo ./scripts/build-image.sh "$TOPLEVEL" . ./out nixos-gaokun3-live
 | **相机驱动（ISP）** | [gaokun3/libcamera-gaokun](https://github.com/gaokun3/libcamera-gaokun) | `v0.8.0-gaokun3`（支持 SC8280XP `qcom-ife` 硬件 ISP、后置 `ov13b10` 与前置 `hi846`） |
 | **PipeWire 相机插件** | [PipeWire](https://gitlab.freedesktop.org/pipewire/pipewire) | 基于 `nixpkgs` PipeWire 源码单独编译 `libspa-libcamera.so`，附加帧率通告补丁（`pkgs/drivers/patches/0001-spa-libcamera-advertise-framerate.patch`） |
 | **指纹驱动** | [gaokun3/libfprint-gaokun](https://github.com/gaokun3/libfprint-gaokun) | 通过 Flake Input `libfprint-gaokun-src` 自动追踪官方 `v1.94.10-gaokun3` 分支（已原生合入 FocalTech FTE7001 与 Goodix GDIX5125 支持） |
-| **M-Pencil 手写笔守护进程** | [BaLuoBiYa/gaokun3-drivers](https://github.com/BaLuoBiYa/gaokun3-drivers) | 通过 Flake Input `gaokun3-drivers` 自动追踪 `stylus/gk3pend`（Wayland 原生 `-rot 0` + 侧边双击切换橡皮擦 + 自动配对与电量上报） |
+| **M-Pencil 手写笔守护进程** | [gaokun3-dev/android_device_huawei_gaokun3](https://github.com/gaokun3-dev/android_device_huawei_gaokun3) | 通过 Flake Input `gaokun3-drivers` 自动追踪官方 `lineage-24.0` 分支 `stylus/gk3pend`（含三代笔 `CD54S` 完整 Windows MCU 握手/时钟/`0x65`/`0x7E01` 报文 + 侧边双击切换橡皮擦 + 自动配对与电量上报） |
 | **SDSP / 传感器通信栈** | [linux-msm/hexagonrpc](https://github.com/linux-msm/hexagonrpc) · [linux-msm/qrtr](https://github.com/linux-msm/qrtr) · [linux-msm/pd-mapper](https://github.com/linux-msm/pd-mapper) · [libssc](https://codeberg.org/DylanVanAssche/libssc) | `hexagonrpc v0.5.0`、`qrtr v1.2`、`pd-mapper v1.2`、`libssc 0.4.4`（配合 `iio-sensor-proxy` 提供自动旋转与环境光） |
 | **视频硬件加速** | [radxa-pkg/qcom-va-driver](https://github.com/radxa-pkg/qcom-va-driver) | `v1.2.0`（高通 V4L2 M2M VA-API 视频编解码驱动） |
 | **图形安装器基础** | [NixOS/calamares-nixos-extensions](https://github.com/NixOS/calamares-nixos-extensions) | 复用 NixOS 官方 Calamares 品牌与框架，定制换源页与 EL2 离线安装后端 |

@@ -442,9 +442,9 @@ jobs:
             echo ""
             echo "- **仓库提交**：\`${RELEASE_TARGET_SHA}\`"
             echo "- **nixpkgs 版本**：\`${NIXPKGS_REV}\`（${NIXPKGS_DATE}）"
-            echo "- **gaokun3/linux (`dev`)**：\`${KERNEL_REV}\`"
+            echo "- **gaokun3/linux (\`dev\`)**：\`${KERNEL_REV}\`"
             echo "- **gaokun3/libfprint-gaokun**：\`${LIBFPRINT_REV}\`"
-            echo "- **BaLuoBiYa/gaokun3-drivers (`gk3pend`)**：\`${DRIVERS_REV}\`"
+            echo "- **gaokun3-dev/android_device_huawei_gaokun3 (\`gk3pend\`)**：\`${DRIVERS_REV}\`"
             echo "- **一致性保证**：本次发布的 Live 镜像、预编译 Binder 内核与附件 \`flake.lock\` 使用完全相同的锁版本。"
             echo ""
             if ls /tmp/release-assets/nixos-gaokun3-live.img.zst* >/dev/null 2>&1; then

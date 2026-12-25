@@ -27,8 +27,8 @@
   # Huawei M-Pencil (2nd/3rd gen, HPP3) active stylus daemon.
   # Wayland compositors (Denial, KDE KWin) transform INPUT_PROP_DIRECT tablet
   # coordinates automatically with output.transform (matching Himax Capacitive
-  # TouchScreen), so gk3pend emits native portrait coordinates (-rot 0).
-  # Side double-tap switches between pen and eraser (-side eraser).
+  # TouchScreen), and upstream gaokun3-dev gk3pend natively emits portrait
+  # coordinates. Side double-tap switches between pen and eraser (-side eraser).
   systemd.services.gk3pend = {
     description = "Huawei MateBook E Go (gaokun3) M-Pencil Stylus Daemon";
     wantedBy = [ "multi-user.target" ];
@@ -41,7 +41,7 @@
     };
     serviceConfig = {
       Type = "simple";
-      ExecStart = "${pkgs.gk3pend}/bin/gk3pend -rot 0 -side eraser";
+      ExecStart = "${pkgs.gk3pend}/bin/gk3pend -side eraser";
       Restart = "always";
       RestartSec = 2;
     };

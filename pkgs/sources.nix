@@ -20,8 +20,8 @@
   # tracked by flake input `libfprint-gaokun-src`)
   libfprint-gaokun = libfprint-gaokun-src;
 
-  # Huawei MateBook E Go userspace drivers (M-Pencil gk3pend daemon,
-  # tracked by flake input `gaokun3-drivers`)
+  # Official upstream M-Pencil gk3pend daemon from gaokun3-dev Android device tree
+  # (tracked by flake input `gaokun3-drivers`)
   inherit gaokun3-drivers;
 
   # Device firmware and SDSP companion RSCS.bin (gaokun3/firmware)

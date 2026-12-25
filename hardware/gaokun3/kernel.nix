@@ -105,7 +105,10 @@ in
     "pcie_aspm.policy=powersupersave"
     "efi=noruntime"
     "fbcon=rotate:1"
-    "usbhid.quirks=0x12d1:0x10b8:0x20000000"
+    # Huawei 12d1:10b8 keyboard/touchpad/pen-pressure MCU:
+    # 0x20000000 (HID_QUIRK_NO_INIT_REPORTS) | 0x01000000 (HID_QUIRK_IDLE_ON_RESUME,
+    # gaokun3/linux dev commit 0ef6620 so pen pressure interface 0 resumes cleanly).
+    "usbhid.quirks=0x12d1:0x10b8:0x21000000"
     "qcom_qseecom_fpcmd.fp_img_path=${fw}/lib/firmware/fingerpr.mbn"
     "qcom_qseecom_fpcmd.gdx_cfg_path=${fw}/lib/firmware/gaokun3-goodix-cfg.bin"
     "systemd.restore_state=0"

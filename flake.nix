@@ -12,7 +12,7 @@
       flake = false;
     };
     gaokun3-drivers = {
-      url = "github:BaLuoBiYa/gaokun3-drivers";
+      url = "github:gaokun3-dev/android_device_huawei_gaokun3/lineage-24.0";
       flake = false;
     };
   };

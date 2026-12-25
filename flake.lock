@@ -3,16 +3,17 @@
     "gaokun3-drivers": {
       "flake": false,
       "locked": {
-        "lastModified": 1796349173,
-        "narHash": "sha256-ETWI/jEJ635rW5a9jIyE/SqSwTzx4lYN049lB8m6Ky4=",
-        "owner": "BaLuoBiYa",
-        "repo": "gaokun3-drivers",
-        "rev": "fd2599beb0f1c7d09fa71875c0b813551b2576bb",
+        "lastModified": 1797862385,
+        "narHash": "sha256-mJFK13vbmyzXd9rvuWVe7XxDaLaSDvQGWAHfSdD8bIk=",
+        "owner": "gaokun3-dev",
+        "repo": "android_device_huawei_gaokun3",
+        "rev": "15fcdf38e1a950bcb039faa33a336ee874d17b33",
         "type": "github"
       },
       "original": {
-        "owner": "BaLuoBiYa",
-        "repo": "gaokun3-drivers",
+        "owner": "gaokun3-dev",
+        "ref": "lineage-24.0",
+        "repo": "android_device_huawei_gaokun3",
         "type": "github"
       }
     },
