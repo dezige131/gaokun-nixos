@@ -2,7 +2,7 @@
   description = "NixOS port & Live/Install image for Huawei MateBook E Go 2022/2023 (gaokun3 / SC8280XP) with direct EL2/KVM boot";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
   outputs =

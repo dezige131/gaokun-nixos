@@ -3,6 +3,10 @@ name: Build Gaokun3 NixOS Image & Binder Kernel
 on:
   workflow_dispatch:
     inputs:
+      update_inputs:
+        description: "编译前执行 nix flake update 拉取最新 nixos-unstable（翻车排查时可关闭以沿用仓库已锁版本）"
+        type: boolean
+        default: true
       build_live_image:
         description: "构建 Live / Calamares 安装镜像 (.img.zst)"
         type: boolean
@@ -12,7 +16,11 @@ on:
         type: boolean
         default: true
       publish_release:
-        description: "构建完成后自动发布到 GitHub Release"
+        description: "构建完成后自动发布 GitHub Release"
+        type: boolean
+        default: true
+      commit_updated_lock:
+        description: "构建全通过后自动将新 flake.lock 提交回 main（仅开启 update_inputs 时生效）"
         type: boolean
         default: true
       release_tag:
@@ -35,18 +43,98 @@ concurrency:
   group: gaokun3-build-${{ github.ref }}
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
+  prepare-lock:
+    name: Resolve Flake Inputs (Latest nixos-unstable)
+    runs-on: ubuntu-latest
+    outputs:
+      nixpkgs_rev: ${{ steps.resolve.outputs.nixpkgs_rev }}
+      nixpkgs_date: ${{ steps.resolve.outputs.nixpkgs_date }}
+      lock_changed: ${{ steps.resolve.outputs.lock_changed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            experimental-features = nix-command flakes
+            trusted-users = root runner
+
+      - name: Update & verify flake.lock
+        id: resolve
+        env:
+          NIX_CONFIG: "access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}"
+        run: |
+          set -euo pipefail
+          if [[ "${{ inputs.update_inputs }}" == "true" ]]; then
+            echo "==> Running nix flake update to pull latest nixos-unstable..."
+            nix flake update
+          else
+            echo "==> Keeping repository flake.lock (update_inputs=false)"
+          fi
+
+          nix flake metadata --no-update-lock-file
+
+          NIXPKGS_REV=$(jq -r '.nodes.nixpkgs.locked.rev' flake.lock)
+          NIXPKGS_TS=$(jq -r '.nodes.nixpkgs.locked.lastModified // 0' flake.lock)
+          if [[ "$NIXPKGS_TS" =~ ^[0-9]+$ && "$NIXPKGS_TS" -gt 0 ]]; then
+            NIXPKGS_DATE=$(date -u -d "@${NIXPKGS_TS}" "+%Y-%m-%d %H:%M UTC")
+          else
+            NIXPKGS_DATE="unknown"
+          fi
+
+          if git diff --quiet flake.lock; then
+            LOCK_CHANGED="false"
+          else
+            LOCK_CHANGED="true"
+            echo "==> flake.lock updated:"
+            git diff flake.lock
+          fi
+
+          echo "nixpkgs_rev=${NIXPKGS_REV}" >> "$GITHUB_OUTPUT"
+          echo "nixpkgs_date=${NIXPKGS_DATE}" >> "$GITHUB_OUTPUT"
+          echo "lock_changed=${LOCK_CHANGED}" >> "$GITHUB_OUTPUT"
+          echo "Resolved nixpkgs: ${NIXPKGS_REV} (${NIXPKGS_DATE}), lock_changed=${LOCK_CHANGED}"
+
+      - name: Upload resolved flake.lock
+        uses: actions/upload-artifact@v7
+        with:
+          name: resolved-flake-lock
+          path: flake.lock
+          retention-days: 1
+
   build-live-image:
     name: Build Live/Install Image (aarch64 native)
-    if: ${{ inputs.build_live_image }}
+    needs: [prepare-lock]
+    if: ${{ inputs.build_live_image && needs.prepare-lock.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Apply resolved flake.lock
+        uses: actions/download-artifact@v8
+        with:
+          name: resolved-flake-lock
+          path: /tmp/resolved-lock
+
+      - name: Install resolved flake.lock into workspace
+        run: |
+          set -euo pipefail
+          cp -f /tmp/resolved-lock/flake.lock ./flake.lock
+          rm -rf /tmp/resolved-lock
+          jq -r '"Using nixpkgs rev: " + .nodes.nixpkgs.locked.rev' flake.lock
 
       - name: Free runner disk space
         run: |
+          set -euo pipefail
           df -h /
           sudo rm -rf \
             /usr/share/dotnet \
@@ -61,9 +149,10 @@ jobs:
 
       - name: Install image packaging tools
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            parted dosfstools e2fsprogs zstd rsync util-linux
+            parted dosfstools e2fsprogs zstd rsync util-linux python3
           sudo modprobe loop || true
 
       - name: Install Nix
@@ -76,25 +165,33 @@ jobs:
             cores = 0
 
       - name: Build aarch64 NixOS system toplevel
+        env:
+          NIX_CONFIG: "access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}"
         run: |
+          set -euo pipefail
           nix build .#packages.aarch64-linux.toplevel \
             -o ./result-toplevel \
             --option max-jobs 1 \
             --option cores 0
-          readlink -f ./result-toplevel
+          TOPLEVEL=$(readlink -f ./result-toplevel)
+          test -x "$TOPLEVEL/bin/switch-to-configuration"
+          echo "Built toplevel: $TOPLEVEL"
 
       - name: Reclaim build-only Nix store space before imaging
         run: |
+          set -euo pipefail
           nix-collect-garbage
           df -h /
 
       - name: Package and verify EL2 GPT Live image
         run: |
+          set -euo pipefail
           df -h
-          OUT_DIR="$PWD/out"
+          OUT_DIR="/tmp/gaokun3-out"
+          mkdir -p "$OUT_DIR"
           if mountpoint -q /mnt; then
             MNT_AVAIL=$(df -BG --output=avail /mnt | tail -n1 | tr -dc '0-9')
-            ROOT_AVAIL=$(df -BG --output=avail "$PWD" | tail -n1 | tr -dc '0-9')
+            ROOT_AVAIL=$(df -BG --output=avail /tmp | tail -n1 | tr -dc '0-9')
             if (( MNT_AVAIL > ROOT_AVAIL )); then
               sudo mkdir -p /mnt/gaokun3-out
               sudo chown "$USER:$USER" /mnt/gaokun3-out
@@ -111,39 +208,56 @@ jobs:
 
       - name: Prepare Release & Artifact files (split >1900 MiB for GitHub Releases)
         run: |
-          mkdir -p release-image
+          set -euo pipefail
+          mkdir -p /tmp/release-image
           IMG="$OUT_DIR/nixos-gaokun3-live.img.zst"
+          test -s "$IMG"
           SIZE=$(stat -c%s "$IMG")
-          cp "$OUT_DIR/nixos-gaokun3-live.sha256" release-image/nixos-gaokun3-live.img.zst.sha256
+          cp "$OUT_DIR/nixos-gaokun3-live.sha256" /tmp/release-image/nixos-gaokun3-live.img.zst.sha256
           if (( SIZE > 1992294400 )); then
             echo "Image size ${SIZE} bytes exceeds 1900 MiB; splitting into chunks for GitHub Releases..."
-            split -b 1900M -d -a 2 "$IMG" "release-image/nixos-gaokun3-live.img.zst.part"
+            split -b 1900M -d -a 2 "$IMG" "/tmp/release-image/nixos-gaokun3-live.img.zst.part"
             rm -f "$IMG"
           else
-            mv "$IMG" "release-image/nixos-gaokun3-live.img.zst"
+            mv "$IMG" "/tmp/release-image/nixos-gaokun3-live.img.zst"
           fi
-          (cd release-image && sha256sum nixos-gaokun3-live.img.zst* > SHA256SUMS-image.txt)
-          ls -lh release-image
-          cat release-image/SHA256SUMS-image.txt
+          (cd /tmp/release-image && sha256sum nixos-gaokun3-live.img.zst* > SHA256SUMS-image.txt)
+          ls -lh /tmp/release-image
+          cat /tmp/release-image/SHA256SUMS-image.txt
 
       - name: Upload Live image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gaokun3-live-image
-          path: release-image/
+          path: /tmp/release-image/
           retention-days: 14
 
   build-binder-kernel:
     name: Prebuild Droidloom Binder Kernel (aarch64 native)
-    if: ${{ inputs.build_binder_kernel }}
+    needs: [prepare-lock]
+    if: ${{ inputs.build_binder_kernel && needs.prepare-lock.result == 'success' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Apply resolved flake.lock
+        uses: actions/download-artifact@v8
+        with:
+          name: resolved-flake-lock
+          path: /tmp/resolved-lock
+
+      - name: Install resolved flake.lock into workspace
+        run: |
+          set -euo pipefail
+          cp -f /tmp/resolved-lock/flake.lock ./flake.lock
+          rm -rf /tmp/resolved-lock
+          jq -r '"Using nixpkgs rev: " + .nodes.nixpkgs.locked.rev' flake.lock
 
       - name: Free runner disk space
         run: |
+          set -euo pipefail
           df -h /
           sudo rm -rf \
             /usr/share/dotnet \
@@ -158,6 +272,7 @@ jobs:
 
       - name: Install zstd
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zstd
 
@@ -171,40 +286,67 @@ jobs:
             cores = 0
 
       - name: Build Linux 7.4 Rust Binder kernel (out + modules)
+        env:
+          NIX_CONFIG: "access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}"
         run: |
+          set -euo pipefail
           nix build \
             .#packages.aarch64-linux.linux-gaokun3-binder.out \
             .#packages.aarch64-linux.linux-gaokun3-binder.modules \
             --no-link --print-out-paths \
             --option max-jobs 1 \
-            --option cores 0 | tee kernel-paths.txt
+            --option cores 0 > /tmp/kernel-paths.txt
+          cat /tmp/kernel-paths.txt
 
-      - name: Export Nix store closure (.nar.zst)
+          LINE_COUNT=$(wc -l < /tmp/kernel-paths.txt)
+          if (( LINE_COUNT < 2 )); then
+            echo "ERROR: Expected at least 2 store paths (out + modules), got ${LINE_COUNT}" >&2
+            exit 1
+          fi
+          while IFS= read -r p; do
+            test -e "$p"
+          done < /tmp/kernel-paths.txt
+
+      - name: Export & verify Nix store closure (.nar.zst)
         run: |
-          mkdir -p release-kernel
-          mapfile -t KPATHS < kernel-paths.txt
+          set -euo pipefail
+          mkdir -p /tmp/release-kernel
+          mapfile -t KPATHS < /tmp/kernel-paths.txt
           mapfile -t CLOSURE < <(nix-store -qR "${KPATHS[@]}")
-          printf '%s\n' "${CLOSURE[@]}" > release-kernel/linux-gaokun3-binder-store-paths.txt
-          nix-store --export "${CLOSURE[@]}" \
-            | zstd -T0 -9 -o release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst
-          (cd release-kernel && sha256sum linux-gaokun3-binder-7.4.0-aarch64.nar.zst > linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256)
-          ls -lh release-kernel
-          cat release-kernel/linux-gaokun3-binder-store-paths.txt
-          cat release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256
+          if (( ${#CLOSURE[@]} < 2 )); then
+            echo "ERROR: Empty or incomplete closure (${#CLOSURE[@]} paths)" >&2
+            exit 1
+          fi
+          printf '%s\n' "${CLOSURE[@]}" > /tmp/release-kernel/linux-gaokun3-binder-store-paths.txt
+
+          NAR_ZST="/tmp/release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst"
+          nix-store --export "${CLOSURE[@]}" | zstd -T0 -9 -o "$NAR_ZST"
+          zstd -t "$NAR_ZST"
+
+          SIZE=$(stat -c%s "$NAR_ZST")
+          if (( SIZE < 10485760 )); then
+            echo "ERROR: Exported kernel archive unexpectedly small (${SIZE} bytes)" >&2
+            exit 1
+          fi
+
+          (cd /tmp/release-kernel && sha256sum linux-gaokun3-binder-7.4.0-aarch64.nar.zst > linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256)
+          ls -lh /tmp/release-kernel
+          cat /tmp/release-kernel/linux-gaokun3-binder-store-paths.txt
+          cat /tmp/release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256
 
       - name: Upload prebuilt Binder kernel artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: gaokun3-binder-kernel
-          path: release-kernel/
+          path: /tmp/release-kernel/
           retention-days: 14
 
   publish-release:
-    name: Publish GitHub Release
-    needs: [build-live-image, build-binder-kernel]
+    name: Publish GitHub Release & Sync Verified Lock
+    needs: [prepare-lock, build-live-image, build-binder-kernel]
     if: >-
       always() &&
-      inputs.publish_release &&
+      needs.prepare-lock.result == 'success' &&
       (needs.build-live-image.result == 'success' || needs.build-binder-kernel.result == 'success') &&
       needs.build-live-image.result != 'failure' &&
       needs.build-binder-kernel.result != 'failure' &&
@@ -213,30 +355,85 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download built artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/checkout@v7
         with:
-          path: release-assets
-          merge-multiple: true
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download resolved flake.lock
+        uses: actions/download-artifact@v8
+        with:
+          name: resolved-flake-lock
+          path: /tmp/release-assets
+
+      - name: Download Live image artifact
+        if: needs.build-live-image.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: gaokun3-live-image
+          path: /tmp/release-assets
+
+      - name: Download prebuilt Binder kernel artifact
+        if: needs.build-binder-kernel.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: gaokun3-binder-kernel
+          path: /tmp/release-assets
+
+      - name: Commit verified flake.lock back to main
+        id: sync-lock
+        run: |
+          set -euo pipefail
+          TARGET_SHA="${GITHUB_SHA}"
+          NIXPKGS_REV="${{ needs.prepare-lock.outputs.nixpkgs_rev }}"
+
+          if [[ "${{ inputs.update_inputs }}" == "true" && \
+                "${{ inputs.commit_updated_lock }}" == "true" && \
+                "${{ needs.prepare-lock.outputs.lock_changed }}" == "true" && \
+                "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            cp -f /tmp/release-assets/flake.lock ./flake.lock
+            if ! git diff --quiet flake.lock; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git add flake.lock
+              git commit -m "chore(flake): update flake.lock to nixpkgs ${NIXPKGS_REV:0:7} (CI verified)"
+              if git fetch origin main && git rebase origin/main && git push origin HEAD:main; then
+                TARGET_SHA="$(git rev-parse HEAD)"
+                echo "==> Committed and pushed verified flake.lock (${TARGET_SHA})"
+              else
+                echo "::warning::Failed to push updated flake.lock to main; continuing with Release creation."
+                git rebase --abort 2>/dev/null || true
+                git reset --hard "${GITHUB_SHA}"
+              fi
+            fi
+          fi
+
+          echo "RELEASE_TARGET_SHA=${TARGET_SHA}" >> "$GITHUB_ENV"
 
       - name: Create or update GitHub Release
+        if: ${{ inputs.publish_release }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG="${{ inputs.release_tag }}"
           if [[ -z "$TAG" ]]; then
-            TAG="build-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+            TAG="build-$(date -u +%Y%m%d)-${RELEASE_TARGET_SHA:0:7}"
           fi
+          NIXPKGS_REV="${{ needs.prepare-lock.outputs.nixpkgs_rev }}"
+          NIXPKGS_DATE="${{ needs.prepare-lock.outputs.nixpkgs_date }}"
 
           {
-            echo "## Gaokun3 NixOS 构建产物 (\`${GITHUB_SHA:0:7}\`)"
+            echo "## Gaokun3 NixOS 构建产物 (\`${RELEASE_TARGET_SHA:0:7}\`)"
             echo ""
-            if ls release-assets/nixos-gaokun3-live.img.zst* >/dev/null 2>&1; then
+            echo "- **仓库提交**：\`${RELEASE_TARGET_SHA}\`"
+            echo "- **nixpkgs 版本**：\`${NIXPKGS_REV}\`（${NIXPKGS_DATE}）"
+            echo "- **一致性保证**：本次发布的 Live 镜像、预编译 Binder 内核与附件 \`flake.lock\` 使用完全相同的 \`nixpkgs\` 锁版本。"
+            echo ""
+            if ls /tmp/release-assets/nixos-gaokun3-live.img.zst* >/dev/null 2>&1; then
               echo "### 1. Live / Calamares 安装镜像"
-              if ls release-assets/nixos-gaokun3-live.img.zst.part* >/dev/null 2>&1; then
-                echo "因单文件大于 GitHub Release 2 GiB 上限，镜像已分卷；下载全部 \`.part*\` 后合并校验再解压写入 U 盘："
+              if ls /tmp/release-assets/nixos-gaokun3-live.img.zst.part* >/dev/null 2>&1; then
+                echo "因单文件大于 GitHub Release 2 GiB 上限，镜像已按 1900 MiB 自动分卷；下载全部 \`.part*\` 后合并校验再解压写入 U 盘："
                 echo ""
                 echo '```bash'
                 echo '# Linux / macOS'
@@ -257,9 +454,9 @@ jobs:
               fi
               echo ""
             fi
-            if [[ -f release-assets/linux-gaokun3-binder-7.4.0-aarch64.nar.zst ]]; then
+            if [[ -f /tmp/release-assets/linux-gaokun3-binder-7.4.0-aarch64.nar.zst ]]; then
               echo "### 2. 预编译 Droidloom Rust Binder 内核（免平板本地编译）"
-              echo "在安装完系统、准备启用 \`addons/denial-droidloom\` 之前导入 Nix store，\`nixos-rebuild switch\` 将直接命中缓存、跳过约 40 分钟内核编译："
+              echo "在安装完本版镜像、准备启用 \`addons/denial-droidloom\` 之前导入 Nix store，\`nixos-rebuild switch\` 将直接命中缓存、跳过约 40 分钟内核编译："
               echo ""
               echo '```bash'
               echo 'sha256sum -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256'
@@ -268,17 +465,19 @@ jobs:
               echo ""
               echo "包含的 Nix Store 路径："
               echo '```text'
-              cat release-assets/linux-gaokun3-binder-store-paths.txt
+              cat /tmp/release-assets/linux-gaokun3-binder-store-paths.txt
               echo '```'
             fi
-          } > release-notes.md
+          } > /tmp/release-notes.md
 
-          ls -lh release-assets/
+          ls -lh /tmp/release-assets/
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" release-assets/* --clobber
-            gh release edit "$TAG" --notes-file release-notes.md
+            gh release upload "$TAG" /tmp/release-assets/* --clobber
+            gh release edit "$TAG" --notes-file /tmp/release-notes.md --latest
           else
-            gh release create "$TAG" release-assets/* \
+            gh release create "$TAG" /tmp/release-assets/* \
+              --target "$RELEASE_TARGET_SHA" \
               --title "Gaokun3 NixOS ${TAG}" \
-              --notes-file release-notes.md
+              --notes-file /tmp/release-notes.md \
+              --latest
           fi

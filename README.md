@@ -83,14 +83,16 @@
 
 ### 1. 通过 GitHub Actions 云端编译（推荐，手动触发）
 
-仓库已配置原生 `aarch64-linux`（`ubuntu-24.04-arm`）手动工作流 [`.github/workflows/build.yml`](.github/workflows/build.yml)，在仓库 **Actions → Build Gaokun3 NixOS Image & Binder Kernel → Run workflow** 中可按需勾选并行构建：
+仓库已配置原生 `aarch64-linux`（`ubuntu-24.04-arm`）手动工作流 [`.github/workflows/build.yml`](.github/workflows/build.yml)，在仓库 **Actions → Build Gaokun3 NixOS Image & Binder Kernel → Run workflow** 中可按需勾选并行构建并自动发布 Release：
 
+- **`update_inputs`**（默认开启）：构建前先统一执行一次 `nix flake update` 拉取最新 `nixos-unstable`，并将同一份 `flake.lock` 分发给下游镜像与内核并行任务，确保两者 Nix Store 哈希严格一致（若遇到上游破坏性更新，可临时关闭以回退仓库已验证版本）；
 - **`build_live_image`**：原生编译 `aarch64` Live/Calamares 安装镜像（超 1900 MiB 时自动分卷并附带 `SHA256SUMS`）；
 - **`build_binder_kernel`**：提前编译 Droidloom 所需的 Linux 7.4 Rust Binder 内核并导出为 `linux-gaokun3-binder-7.4.0-aarch64.nar.zst`（约 45 MiB）。在平板上只需执行一行导入即可跳过本地约 40 分钟的内核编译：
   ```bash
   zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import
   ```
-- **`publish_release`**：自动发布到 GitHub Release。
+- **`publish_release`**（默认开启）：构建完成后自动发布 GitHub Release（附带分卷镜像、预编译内核 `.nar.zst`、校验和与当次 `flake.lock`）；
+- **`commit_updated_lock`**（默认开启）：构建全绿后自动将验证通过的新 `flake.lock` 回写提交到 `main`。
 
 ### 2. 本地 Linux 构建机编译 Live / 安装镜像
 
