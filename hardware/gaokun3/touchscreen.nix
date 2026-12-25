@@ -356,6 +356,20 @@ let
   '';
 in
 {
+  # Bind touchscreens & external pen displays to their physically paired DRM outputs
+  # so Wayland compositors (Denial, KDE KWin, etc.) route touch coordinates and
+  # display rotation transforms to the correct monitor:
+  #   - Built-in Himax HX83121A SPI touchscreen (998000.spi) -> DSI-1
+  #   - Type-C Port 0 (usb_0 @ a6f8800.usb) <-> mdss0_dp0    -> DP-1
+  #   - Type-C Port 1 (usb_1 @ a8f8800.usb) <-> mdss0_dp1    -> DP-2
+  services.udev.extraRules = ''
+    ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", DEVPATH=="*/998000.spi/*", ENV{WL_OUTPUT}="DSI-1"
+    ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", DEVPATH=="*/a6f8800.usb/*", ENV{WL_OUTPUT}="DP-1"
+    ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHSCREEN}=="1", DEVPATH=="*/a8f8800.usb/*", ENV{WL_OUTPUT}="DP-2"
+    ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TABLET}=="1", DEVPATH=="*/a6f8800.usb/*", ENV{WL_OUTPUT}="DP-1"
+    ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TABLET}=="1", DEVPATH=="*/a8f8800.usb/*", ENV{WL_OUTPUT}="DP-2"
+  '';
+
   # Lightweight watchdog for the Himax HX83121A TDDI touchscreen (himax-spi).
   # Keeps firmware IDLE power saving enabled (idle_ms = 3000) while automatically
   # recovering via sysfs inplace_reset (~150 ms, zero display blanking) if the
