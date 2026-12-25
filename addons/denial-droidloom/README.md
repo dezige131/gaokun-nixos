@@ -1,73 +1,182 @@
-# Gaokun3 NixOS 独立 Flake 扩展：Denial + Droidloom (+ 可选 gaokun3-dev/mesa)
+# Gaokun3 NixOS 独立 Flake 扩展：Denial + Droidloom（+ 可选 `gaokun3-dev/mesa`）
 
-本目录是一个**独立于系统镜像之外的标准 Nix Flake**，专供华为 MateBook E Go (`gaokun3` / SC8280XP / `aarch64-linux`) 在装完 NixOS 后按需接入。
+本目录是一个**独立于系统安装镜像之外的标准 Nix Flake**，用于在已经安装好 Gaokun3 NixOS 的华为 MateBook E Go 2022/2023（`gaokun3` / `SC8280XP` / `aarch64-linux`）上，按需一键接入：
 
-## 原生 `nix flake update` 自动追踪原理（零写死 SHA256、零额外更新脚本）
+- **Denial**：Wayland 桌面合成器与 Flutter/GPUI 桌面环境（与 KDE Plasma 6 共存，在 SDDM 登录界面自由切换）
+- **Droidloom**：原生 Wayland 窗口运行的 Android 应用容器（已集成摄像头 PipeWire 兼容垫片）
+- **Linux 7.4 Rust Binder 内核**：为 Droidloom 启用 `CONFIG_RUST=y`、`CONFIG_ANDROID_BINDER_IPC_RUST=y`、`CONFIG_SCHEDSTATS=y` 与 EROFS 支持
+- **可选 `gaokun3-dev/mesa`**：集成 Turnip a6xx 补丁（仅替换 `hardware.graphics.package`，不触发 KDE/Qt6 重编译）
 
-由于 `denialwm/denial` 与 `denialwm/droidloom` 各自的官方 Flake 目前均仅锁定了 `x86_64-linux`，本扩展在 [flake.nix](flake.nix) 中直接把两者的官方 `aarch64` 仓库索引作为标准 `tarball+` Flake input：
+---
 
-```nix
-inputs = {
-  denial-aarch64-db = {
-    url = "tarball+https://packages.denialwm.org/arch/aarch64/denial.db.tar.zst";
-    flake = false;
-  };
-  droidloom-aarch64-db = {
-    url = "tarball+https://denialwm.github.io/droidloom/aarch64/droidloom.db.tar.gz";
-    flake = false;
-  };
-};
-```
+## 一、安装前准备
 
-- 两个索引文件均只有 **~1.5 KB**，内部包含每个官方 `aarch64` 包的最新版本号、文件名与官方 `SHA256SUM`。
-- [pkgs/parse-pacman-db.nix](pkgs/parse-pacman-db.nix) 使用纯 Nix 解析这两个 Flake input，[pkgs/denial.nix](pkgs/denial.nix) 与 [pkgs/droidloom.nix](pkgs/droidloom.nix) **全程没有任何写死的版本号或 SHA256**。
-- **以后每次运行标准的 `nix flake update`**，Nix 会自动把最新索引锁定到 `/etc/nixos/flake.lock` 里，和更新 `nixpkgs` 或任何其他 Flake 软件包完全一致！
+### 1. 在平板上获取本目录
 
-## Linux 7.4 Rust Binder 与可选 `gaokun3-dev/mesa`
-
-1. **Linux 7.4 Rust Binder（Droidloom 必需）**：
-   - Linux 7.4 主线已移除旧版 C Binder（`binder.c`），仅保留 **Rust Binder**（`CONFIG_RUST=y` + `CONFIG_ANDROID_BINDER_IPC_RUST=y`，内置 `rust_binderfs`），并需同时开启 `CONFIG_SCHEDSTATS=y`（规避 `bindgen` 对 `task_struct` 的 48 字节偏移 Bug）。
-   - [pkgs/kernel-binder.nix](pkgs/kernel-binder.nix) 已封装该内核配置（启用 Droidloom 时默认开启）。
-   - **免平板本地编译**：从 GitHub Actions / Release 下载预编译的 `linux-gaokun3-binder-7.4.0-aarch64.nar.zst`，执行 `zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import` 导入后再运行 `install-to-system.sh` / `nixos-rebuild switch`，Nix 将直接命中缓存、无需在平板上现场编内核。
-2. **可选 `gaokun3-dev/mesa` Turnip a6xx 补丁**：
-   - [pkgs/mesa-gaokun3.nix](pkgs/mesa-gaokun3.nix) + [pkgs/mesa-gaokun3-tu.patch](pkgs/mesa-gaokun3-tu.patch) 提取了 `gaokun3-dev/mesa`（`mesa-26.3.3-gaokun3`）的 11 个纯 Freedreno/Turnip 补丁（a6xx 抢占/实时队列优先级、NV12/P010 2D 路径、Genshin/semaphore 修复）。
-   - 仅替换 `hardware.graphics.package`，**不会触发 KDE/Qt6 重编译**。
-
-## 刷机后如何使用
-
-将整个 `addons/denial-droidloom` 目录拷贝到安装好 NixOS 的平板上，执行一次接入脚本：
+在安装完 NixOS 并联网的平板终端中克隆本仓库并进入扩展目录：
 
 ```bash
-# 方案 A：先极速体验 Denial 桌面（不编内核、不编 Mesa，约 1~2 分钟）
+git clone https://github.com/dezige131/gaokun-nixos.git
+cd gaokun-nixos/addons/denial-droidloom
+```
+
+### 2. （强烈推荐）导入 Release 预编译 Binder 内核，跳过本地 ~40 分钟编译
+
+若准备启用 Droidloom，建议先从与当前安装镜像对应的 [GitHub Releases](https://github.com/dezige131/gaokun-nixos/releases) 页面下载 `linux-gaokun3-binder-7.4.0-aarch64.nar.zst`（约 19 MiB）与 `.sha256` 校验文件，导入 Nix Store：
+
+```bash
+sha256sum -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256
+zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import
+```
+
+> **缓存命中说明**：只要平板 `/etc/nixos/flake.lock` 里的 `nixpkgs` 版本与该 Release 一致，后续执行 `install-to-system.sh` 或 `nixos-rebuild switch` 时将 **0 秒直接命中缓存**，完全无需在平板本地编译内核。若你此前在平板上单独执行过 `nix flake update` 导致 `nixpkgs` 版本不一致，可将 Release 附件里的 `flake.lock` 同步到 `/etc/nixos/flake.lock` 后再导入，或者跳过导入直接由平板本地自动编译（约 40 分钟）。
+
+---
+
+## 二、`install-to-system.sh` 完整用法
+
+### 基本调用方式
+
+```bash
+bash install-to-system.sh [选项...]
+```
+
+- **权限要求**：以**普通用户**直接运行即可，脚本在修改 `/etc/nixos` 和调用 `nixos-rebuild` 时会自动通过 `sudo` 提权（直接 `sudo bash ...` 同样支持）。
+- **自定义配置目录**：脚本默认操作 `/etc/nixos`，如果你的系统配置在其他路径，可通过环境变量指定：
+  ```bash
+  GAOKUN3_FLAKE_DIR=/path/to/your/nixos-config bash install-to-system.sh [选项...]
+  ```
+- **不带任何参数的默认行为**：同时启用 **Denial + Droidloom（含 `droidloom-gui`）+ Linux 7.4 Rust Binder 内核**；默认不安装 Denial 插件管理器、不包含 Google Play 服务、不启用 `gaokun3-dev/mesa`。
+
+### 全部命令行选项一览
+
+| 选项 | 作用说明 | 默认状态 |
+| :--- | :--- | :--- |
+| *（无选项）* | 启用 Denial + Droidloom (+ GUI) + Linux 7.4 Rust Binder 内核 | 默认 |
+| `--denial-only` | **仅安装 Denial 桌面**，关闭 Droidloom 与 Binder 内核；自动复用当前已运行内核，约 1~2 分钟即可完成 | 关闭 |
+| `--droidloom-only` | **仅安装 Droidloom（含 Rust Binder 内核）**，不安装 Denial，继续使用 KDE Plasma 6 | 关闭 |
+| `--with-plugins` | 额外安装 Denial 插件管理器（`denial-plugin-manager`） | 关闭 |
+| `--with-gapps` | 为 Droidloom 包含 Google Play 服务与 Play 商店（⚠️ **必须在首次启动 Android 前启用**） | 关闭 |
+| `--no-gui` | 不安装 Droidloom 图形管理窗口（`droidloom-gui`），仅保留命令行 `droidloomctl` | 默认安装 GUI |
+| `--no-binder-kernel` | 暂不切换/编译 Rust Binder 内核，强制复用当前内核（仅适合先装包测试；未切入 Binder 内核前 Droidloom 无法启动容器） | 默认启用 Binder 内核 |
+| `--with-gaokun3-mesa` | 启用 `gaokun3-dev/mesa`（`mesa-26.3.3-gaokun3`）Turnip a6xx 补丁（仅编译 Mesa，不重编 KDE/Qt6） | 关闭 |
+| `--dry-run` | 仅拷贝文件并写入 `/etc/nixos` 配置，**不执行** `nix flake update` 与 `nixos-rebuild switch`（便于先审查改动） | 关闭 |
+| `--uninstall` | 从 `/etc/nixos/flake.nix` 与 `local-install.nix` 移除本扩展集成，并删除 `denial-droidloom-enable.nix` | — |
+| `-h`, `--help` | 显示脚本内置帮助信息 | — |
+
+### 常见场景示例（直接复制使用）
+
+```bash
+# 场景 1：先极速体验 Denial 桌面（不装安卓、不编内核、不编 Mesa，约 1~2 分钟）
 bash install-to-system.sh --denial-only
 
-# 方案 B：完整启用 Denial + Droidloom（自动开启 Linux 7.4 Rust Binder 内核）
+# 场景 2：标准安装 Denial + Droidloom（推荐；若已导入预编译 Binder 内核则几分钟完成）
 bash install-to-system.sh
 
-# 方案 C：完整启用 + Google Play 服务 + gaokun3-dev/mesa Turnip 优化
-bash install-to-system.sh --with-gapps --with-gaokun3-mesa
-```
+# 场景 3：保留 KDE Plasma 6，只安装 Droidloom 安卓容器
+bash install-to-system.sh --droidloom-only
 
-## 之后如何跟进最新版本（完全标准的 Flake 工作流）
+# 场景 4：满血配置（Denial + 插件管理器 + Droidloom + Google Play + gaokun3-dev/mesa）
+bash install-to-system.sh --with-plugins --with-gapps --with-gaokun3-mesa
 
-```bash
-# 1) 连同 nixpkgs 一起更新全部输入（包括 Denial 和 Droidloom 最新 aarch64 版本）
-sudo nix flake update --flake /etc/nixos
+# 场景 5：只生成/更新配置但不立即切换系统（方便先检查 diff 或微调参数）
+bash install-to-system.sh --with-gapps --dry-run
 
-# 或者：只更新 Denial 和 Droidloom，不动 nixpkgs
-sudo nix flake update denial-droidloom --flake /etc/nixos
+# 场景 6：以后想修改功能开关（例如原本 --denial-only，现在想补装 Droidloom + GApps）
+# 直接重新运行脚本传入新组合即可，脚本会幂等覆盖 denial-droidloom-enable.nix：
+bash install-to-system.sh --with-gapps
 
-# 2) 正常切换系统代
+# 场景 7：彻底移除 Denial + Droidloom 集成
+bash install-to-system.sh --uninstall
 sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
 ```
 
-## 首次使用验证
-1. 若启用了 Rust Binder 内核，先重启 `sudo reboot`，再运行 `grep binder /proc/filesystems` 确认 `binder` 就绪。
-2. 注销/重启后在 SDDM 登录界面左下角选择 **Denial** 即可进入（Plasma 6 仍保留，随时可切回）。
-   > 注：模块已自动写入 `/etc/denial/session.conf`（`export DENIAL_PLANES=off`，规避高通 `msm_dpu` 主图层 `zpos=255` 遮挡 overlay 图层问题，保持完整 120Hz Vulkan Impeller 合成）与 `/etc/denial/outputs.conf`（默认横屏 `transform=DSI-1,270` + `2.0` 倍 HiDPI 缩放）。
-3. 在 Wayland 桌面终端以**普通用户**（不要 `sudo`）运行：
+### 脚本执行时会修改哪些文件？
+
+脚本全程自动备份被修改的原文件，共执行 5 个透明步骤：
+
+1. **拷贝扩展**：将当前目录复制到 `/etc/nixos/addons/denial-droidloom/`。
+2. **注册 Flake Input**：备份 `/etc/nixos/flake.nix` 为 `flake.nix.bak.YYYYMMDD-HHMMSS`，并自动在 `inputs`、`outputs` 及系统 `modules` 中接入 `denial-droidloom.url = "path:./addons/denial-droidloom";` 与 `denial-droidloom.nixosModules.default`。
+3. **生成开关文件**：写入 `/etc/nixos/hosts/gaokun3/denial-droidloom-enable.nix`，内容对应你传入的命令行选项。
+4. **挂载模块**：备份 `/etc/nixos/hosts/gaokun3/local-install.nix`，将其 `imports` 中自动加入 `./denial-droidloom-enable.nix`。
+5. **锁版本并切换系统**（`--dry-run` 时跳过）：
+   - 运行 `sudo nix flake update denial-droidloom --flake path:/etc/nixos` 拉取最新上游 `aarch64` 仓库索引；
+   - 运行 `nixos-rebuild switch` 激活配置（若当前内核已支持 `binder` 或本次未启用 Binder 内核，脚本会自动检测并复用当前已运行内核走 `#gaokun3-calamares --impure`，避免多余编译）。
+
+---
+
+## 三、手动调整 NixOS 模块选项
+
+安装完成后，你也可以随时直接编辑 `/etc/nixos/hosts/gaokun3/denial-droidloom-enable.nix`，再执行 `sudo nixos-rebuild switch --flake /etc/nixos#gaokun3` 生效。
+
+所有可用选项（定义见 [default.nix](default.nix)）：
+
+| 选项路径 | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `gaokun3.denial.enable` | `bool` | `false` | 启用 Denial Wayland 合成器与桌面会话 |
+| `gaokun3.denial.plugins.enable` | `bool` | `false` | 安装 `denial-plugin-manager` |
+| `gaokun3.denial.polkitAgent.enable` | `bool` | `true` | 在 Denial 会话中自动启动内置 Polkit 认证代理 |
+| `gaokun3.denial.ddc.enable` | `bool` | `true` | 为外接显示器启用 I2C DDC/CI 亮度控制权限 |
+| `gaokun3.droidloom.enable` | `bool` | `false` | 启用 Droidloom 运行时、系统服务与必要内核模块 |
+| `gaokun3.droidloom.gapps` | `bool` | `false` | 包含 Google Play 服务（须在首次启动 Android 前决定） |
+| `gaokun3.droidloom.gui` | `bool` | `true` | 安装 `droidloom-gui` 图形管理窗口 |
+| `gaokun3.droidloom.enableBinderKernel` | `bool` | `true` | 切换到带 Rust Binder + EROFS 的 Linux 7.4 内核 |
+| `gaokun3.mesa.useGaokun3Mesa` | `bool` | `false` | 启用 `gaokun3-dev/mesa` Turnip a6xx 补丁 |
+
+---
+
+## 四、首次使用与验证步骤
+
+1. **重启进入 Rust Binder 内核**（首次启用 Droidloom 时必需）：
    ```bash
-   droidloom-doctor
-   droidloomctl start
+   sudo reboot
    ```
-   > 提示：若需 Google Play（`--with-gapps`），请务必在**首次**执行 `droidloomctl start` 前启用。
+   重启后确认内核已带 `binder` 文件系统：
+   ```bash
+   grep binder /proc/filesystems
+   ```
+   看到 `nodev binder` 即表示 Rust Binder 已就绪。
+
+2. **切换进入 Denial 桌面**（若启用了 Denial）：
+   - 注销或重启后，在 SDDM 登录界面左下角会话菜单中选择 **Denial** 即可进入（KDE Plasma 6 仍保留，可随时切回）。
+   - 模块已自动写入适配 Gaokun3 的默认配置：
+     - `/etc/denial/session.conf`：`export DENIAL_PLANES=off`（规避高通 `msm_dpu` 主图层 `zpos=255` 遮挡桌面 overlay 图层的问题，保持 120Hz Vulkan Impeller 合成）；
+     - `/etc/denial/outputs.conf`：默认横屏（`transform=DSI-1,270`）+ `2.0` 倍 HiDPI 缩放（如需自定义缩放或方向，可在个人配置中覆盖该文件）。
+
+3. **启动并检查 Droidloom**（请在 Wayland 桌面终端中以**普通用户**执行，**不要加 `sudo`**）：
+   ```bash
+   droidloom-doctor     # 检查 binderfs、Wayland、音频、GPU 等依赖状态
+   droidloomctl start   # 启动 Android 容器（首次启动会初始化镜像，请稍候）
+   ```
+   - 若安装了图形窗口，可直接运行 `droidloom-gui` 或从应用菜单打开 Droidloom 管理器安装 APK、管理应用与外设映射。
+   - **关于网络代理**：如需使用代理 TUN 模式，建议直接在 Linux 宿主机侧开启（如 `apps/flclash`），Droidloom 容器会自动共享宿主机网络，无需在 Android 内部重复开 VPN/TUN。
+   - **关于 Google Play（`--with-gapps`）**：必须在**首次**执行 `droidloomctl start` 生成 Android 数据目录前开启；若之前已无 GApps 启动过，需先清理旧容器数据再切换。
+
+---
+
+## 五、日常升级（原生 `nix flake update` 自动追更）
+
+本扩展在 [flake.nix](flake.nix) 中直接把上游官方 `aarch64` pacman 仓库索引作为标准 `tarball+` Flake input（每个仅 ~1.5 KB），由 [pkgs/parse-pacman-db.nix](pkgs/parse-pacman-db.nix) 纯 Nix 解析版本号、文件名与官方 `SHA256SUM`，**全程不写死任何版本号或下载哈希**。
+
+以后更新 Denial 和 Droidloom 只需执行标准 NixOS Flake 命令：
+
+```bash
+# 仅更新 Denial 和 Droidloom 到上游最新 aarch64 版本（不动 nixpkgs，不触发内核重编）
+sudo nix flake update denial-droidloom --flake /etc/nixos
+
+# 或者连同 nixpkgs 一起全量更新
+sudo nix flake update --flake /etc/nixos
+
+# 应用更新
+sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
+```
+
+---
+
+## 六、技术背景参考
+
+1. **为什么 Droidloom 在 Linux 7.4 上需要单独开启 Rust Binder？**
+   - Linux 7.4 上游已移除旧版 C Binder（`binder.c`），仅保留 **Rust Binder**（`CONFIG_RUST=y` + `CONFIG_ANDROID_BINDER_IPC_RUST=y`，内置 `rust_binderfs`），同时必须开启 `CONFIG_SCHEDSTATS=y`（规避 `bindgen` 对 `struct task_struct` 的 48 字节偏移问题）。
+   - [pkgs/kernel-binder.nix](pkgs/kernel-binder.nix) 已完整封装该配置，并与仓库根目录的 GitHub Actions 预编译产物保持逐字节相同的 Nix Store 哈希。
+2. **`gaokun3-dev/mesa` 补丁说明**
+   - [pkgs/mesa-gaokun3.nix](pkgs/mesa-gaokun3.nix) + [pkgs/mesa-gaokun3-tu.patch](pkgs/mesa-gaokun3-tu.patch) 提取了 `gaokun3-dev/mesa`（`mesa-26.3.3-gaokun3`）的 11 个 Freedreno/Turnip a6xx 补丁（抢占/实时队列优先级、NV12/P010 2D 路径、Genshin/semaphore 修复），仅覆盖 `hardware.graphics.package`。
