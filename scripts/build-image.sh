@@ -111,6 +111,7 @@ ln -sfn system-1-link "$MNT/nix/var/nix/profiles/system"
 touch "$MNT/etc/NIXOS"
 rsync -a --delete \
   --exclude='.git' \
+  --exclude='.github' \
   --exclude='token.txt' \
   --exclude='addons' \
   --exclude='apps' \

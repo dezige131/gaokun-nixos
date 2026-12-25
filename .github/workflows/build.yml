@@ -1,0 +1,284 @@
+name: Build Gaokun3 NixOS Image & Binder Kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_live_image:
+        description: "构建 Live / Calamares 安装镜像 (.img.zst)"
+        type: boolean
+        default: true
+      build_binder_kernel:
+        description: "预编译 Droidloom 所需的 Linux 7.4 Rust Binder 内核 (.nar.zst)"
+        type: boolean
+        default: true
+      publish_release:
+        description: "构建完成后自动发布到 GitHub Release"
+        type: boolean
+        default: true
+      release_tag:
+        description: "自定义 Release 标签（留空自动生成 build-YYYYMMDD-<sha>）"
+        type: string
+        default: ""
+      zstd_level:
+        description: "Live 镜像 zstd 压缩等级"
+        type: choice
+        default: "6"
+        options:
+          - "3"
+          - "6"
+          - "9"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gaokun3-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-live-image:
+    name: Build Live/Install Image (aarch64 native)
+    if: ${{ inputs.build_live_image }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /usr/local/share/boost || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install image packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            parted dosfstools e2fsprogs zstd rsync util-linux
+          sudo modprobe loop || true
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            experimental-features = nix-command flakes
+            trusted-users = root runner
+            max-jobs = 1
+            cores = 0
+
+      - name: Build aarch64 NixOS system toplevel
+        run: |
+          nix build .#packages.aarch64-linux.toplevel \
+            -o ./result-toplevel \
+            --option max-jobs 1 \
+            --option cores 0
+          readlink -f ./result-toplevel
+
+      - name: Reclaim build-only Nix store space before imaging
+        run: |
+          nix-collect-garbage
+          df -h /
+
+      - name: Package and verify EL2 GPT Live image
+        run: |
+          df -h
+          OUT_DIR="$PWD/out"
+          if mountpoint -q /mnt; then
+            MNT_AVAIL=$(df -BG --output=avail /mnt | tail -n1 | tr -dc '0-9')
+            ROOT_AVAIL=$(df -BG --output=avail "$PWD" | tail -n1 | tr -dc '0-9')
+            if (( MNT_AVAIL > ROOT_AVAIL )); then
+              sudo mkdir -p /mnt/gaokun3-out
+              sudo chown "$USER:$USER" /mnt/gaokun3-out
+              OUT_DIR="/mnt/gaokun3-out"
+            fi
+          fi
+          echo "OUT_DIR=$OUT_DIR" >> "$GITHUB_ENV"
+          TOPLEVEL="$(readlink -f ./result-toplevel)"
+          sudo env "PATH=$PATH" \
+            KEEP_RAW=0 \
+            ZSTD_LEVEL="${{ inputs.zstd_level }}" \
+            ./scripts/build-image.sh "$TOPLEVEL" "$PWD" "$OUT_DIR" "nixos-gaokun3-live"
+          df -h
+
+      - name: Prepare Release & Artifact files (split >1900 MiB for GitHub Releases)
+        run: |
+          mkdir -p release-image
+          IMG="$OUT_DIR/nixos-gaokun3-live.img.zst"
+          SIZE=$(stat -c%s "$IMG")
+          cp "$OUT_DIR/nixos-gaokun3-live.sha256" release-image/nixos-gaokun3-live.img.zst.sha256
+          if (( SIZE > 1992294400 )); then
+            echo "Image size ${SIZE} bytes exceeds 1900 MiB; splitting into chunks for GitHub Releases..."
+            split -b 1900M -d -a 2 "$IMG" "release-image/nixos-gaokun3-live.img.zst.part"
+            rm -f "$IMG"
+          else
+            mv "$IMG" "release-image/nixos-gaokun3-live.img.zst"
+          fi
+          (cd release-image && sha256sum nixos-gaokun3-live.img.zst* > SHA256SUMS-image.txt)
+          ls -lh release-image
+          cat release-image/SHA256SUMS-image.txt
+
+      - name: Upload Live image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaokun3-live-image
+          path: release-image/
+          retention-days: 14
+
+  build-binder-kernel:
+    name: Prebuild Droidloom Binder Kernel (aarch64 native)
+    if: ${{ inputs.build_binder_kernel }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/local/.ghcup \
+            /usr/share/swift \
+            /usr/local/share/boost || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zstd
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            experimental-features = nix-command flakes
+            trusted-users = root runner
+            max-jobs = 1
+            cores = 0
+
+      - name: Build Linux 7.4 Rust Binder kernel (out + modules)
+        run: |
+          nix build \
+            .#packages.aarch64-linux.linux-gaokun3-binder.out \
+            .#packages.aarch64-linux.linux-gaokun3-binder.modules \
+            --no-link --print-out-paths \
+            --option max-jobs 1 \
+            --option cores 0 | tee kernel-paths.txt
+
+      - name: Export Nix store closure (.nar.zst)
+        run: |
+          mkdir -p release-kernel
+          mapfile -t KPATHS < kernel-paths.txt
+          mapfile -t CLOSURE < <(nix-store -qR "${KPATHS[@]}")
+          printf '%s\n' "${CLOSURE[@]}" > release-kernel/linux-gaokun3-binder-store-paths.txt
+          nix-store --export "${CLOSURE[@]}" \
+            | zstd -T0 -9 -o release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst
+          (cd release-kernel && sha256sum linux-gaokun3-binder-7.4.0-aarch64.nar.zst > linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256)
+          ls -lh release-kernel
+          cat release-kernel/linux-gaokun3-binder-store-paths.txt
+          cat release-kernel/linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256
+
+      - name: Upload prebuilt Binder kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gaokun3-binder-kernel
+          path: release-kernel/
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-live-image, build-binder-kernel]
+    if: >-
+      always() &&
+      inputs.publish_release &&
+      (needs.build-live-image.result == 'success' || needs.build-binder-kernel.result == 'success') &&
+      needs.build-live-image.result != 'failure' &&
+      needs.build-binder-kernel.result != 'failure' &&
+      needs.build-live-image.result != 'cancelled' &&
+      needs.build-binder-kernel.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            TAG="build-$(date -u +%Y%m%d)-${GITHUB_SHA:0:7}"
+          fi
+
+          {
+            echo "## Gaokun3 NixOS 构建产物 (\`${GITHUB_SHA:0:7}\`)"
+            echo ""
+            if ls release-assets/nixos-gaokun3-live.img.zst* >/dev/null 2>&1; then
+              echo "### 1. Live / Calamares 安装镜像"
+              if ls release-assets/nixos-gaokun3-live.img.zst.part* >/dev/null 2>&1; then
+                echo "因单文件大于 GitHub Release 2 GiB 上限，镜像已分卷；下载全部 \`.part*\` 后合并校验再解压写入 U 盘："
+                echo ""
+                echo '```bash'
+                echo '# Linux / macOS'
+                echo 'cat nixos-gaokun3-live.img.zst.part* > nixos-gaokun3-live.img.zst'
+                echo 'sha256sum -c nixos-gaokun3-live.img.zst.sha256'
+                echo 'zstd -d nixos-gaokun3-live.img.zst'
+                echo '```'
+                echo ""
+                echo '```cmd'
+                echo 'REM Windows CMD'
+                echo 'copy /b nixos-gaokun3-live.img.zst.part* nixos-gaokun3-live.img.zst'
+                echo '```'
+              else
+                echo '```bash'
+                echo 'sha256sum -c nixos-gaokun3-live.img.zst.sha256'
+                echo 'zstd -d nixos-gaokun3-live.img.zst'
+                echo '```'
+              fi
+              echo ""
+            fi
+            if [[ -f release-assets/linux-gaokun3-binder-7.4.0-aarch64.nar.zst ]]; then
+              echo "### 2. 预编译 Droidloom Rust Binder 内核（免平板本地编译）"
+              echo "在安装完系统、准备启用 \`addons/denial-droidloom\` 之前导入 Nix store，\`nixos-rebuild switch\` 将直接命中缓存、跳过约 40 分钟内核编译："
+              echo ""
+              echo '```bash'
+              echo 'sha256sum -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst.sha256'
+              echo 'zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import'
+              echo '```'
+              echo ""
+              echo "包含的 Nix Store 路径："
+              echo '```text'
+              cat release-assets/linux-gaokun3-binder-store-paths.txt
+              echo '```'
+            fi
+          } > release-notes.md
+
+          ls -lh release-assets/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Gaokun3 NixOS ${TAG}" \
+              --notes-file release-notes.md
+          fi

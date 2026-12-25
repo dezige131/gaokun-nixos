@@ -28,6 +28,7 @@ inputs = {
 1. **Linux 7.4 Rust Binder（Droidloom 必需）**：
    - Linux 7.4 主线已移除旧版 C Binder（`binder.c`），仅保留 **Rust Binder**（`CONFIG_RUST=y` + `CONFIG_ANDROID_BINDER_IPC_RUST=y`，内置 `rust_binderfs`），并需同时开启 `CONFIG_SCHEDSTATS=y`（规避 `bindgen` 对 `task_struct` 的 48 字节偏移 Bug）。
    - [pkgs/kernel-binder.nix](pkgs/kernel-binder.nix) 已封装该内核配置（启用 Droidloom 时默认开启）。
+   - **免平板本地编译**：从 GitHub Actions / Release 下载预编译的 `linux-gaokun3-binder-7.4.0-aarch64.nar.zst`，执行 `zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import` 导入后再运行 `install-to-system.sh` / `nixos-rebuild switch`，Nix 将直接命中缓存、无需在平板上现场编内核。
 2. **可选 `gaokun3-dev/mesa` Turnip a6xx 补丁**：
    - [pkgs/mesa-gaokun3.nix](pkgs/mesa-gaokun3.nix) + [pkgs/mesa-gaokun3-tu.patch](pkgs/mesa-gaokun3-tu.patch) 提取了 `gaokun3-dev/mesa`（`mesa-26.3.3-gaokun3`）的 11 个纯 Freedreno/Turnip 补丁（a6xx 抢占/实时队列优先级、NV12/P010 2D 路径、Genshin/semaphore 修复）。
    - 仅替换 `hardware.graphics.package`，**不会触发 KDE/Qt6 重编译**。

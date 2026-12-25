@@ -81,7 +81,18 @@
 
 ## 构建与使用
 
-### 1. 构建 Live / 安装镜像（Linux 构建机）
+### 1. 通过 GitHub Actions 云端编译（推荐，手动触发）
+
+仓库已配置原生 `aarch64-linux`（`ubuntu-24.04-arm`）手动工作流 [`.github/workflows/build.yml`](.github/workflows/build.yml)，在仓库 **Actions → Build Gaokun3 NixOS Image & Binder Kernel → Run workflow** 中可按需勾选并行构建：
+
+- **`build_live_image`**：原生编译 `aarch64` Live/Calamares 安装镜像（超 1900 MiB 时自动分卷并附带 `SHA256SUMS`）；
+- **`build_binder_kernel`**：提前编译 Droidloom 所需的 Linux 7.4 Rust Binder 内核并导出为 `linux-gaokun3-binder-7.4.0-aarch64.nar.zst`（约 45 MiB）。在平板上只需执行一行导入即可跳过本地约 40 分钟的内核编译：
+  ```bash
+  zstd -d -c linux-gaokun3-binder-7.4.0-aarch64.nar.zst | sudo nix-store --import
+  ```
+- **`publish_release`**：自动发布到 GitHub Release。
+
+### 2. 本地 Linux 构建机编译 Live / 安装镜像
 
 在 `x86_64-linux` 主机上使用交叉编译内核加速构建（推荐）：
 
@@ -99,7 +110,7 @@ sudo ./scripts/build-image.sh "$TOPLEVEL" . ./out nixos-gaokun3-live
 
 将生成的 `out/nixos-gaokun3-live.img.zst` 解压后写入 U 盘，从平板 UEFI 启动进入 Live 桌面，双击桌面「安装 NixOS」即可图形化安装到内置硬盘。
 
-### 2. 在已安装系统上按需启用可选组件
+### 3. 在已安装系统上按需启用可选组件
 
 所有可选扩展与应用均为独立子 Flake，不修改主镜像即可按需引入并通过 `nix flake update` 自动追更：
 

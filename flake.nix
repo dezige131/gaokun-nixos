@@ -168,6 +168,14 @@
               gaokun3-spa-plugins
               calamares-gaokun3
               ;
+            # Optional prebuild target for Droidloom's Linux 7.4 Rust Binder kernel
+            # (produces the exact same /nix/store path as addons/denial-droidloom).
+            linux-gaokun3-binder = import ./addons/denial-droidloom/pkgs/kernel-binder.nix {
+              inherit pkgs;
+              baseConfigFile = ./pkgs/kernel/gaokun3.config;
+              baseKernelPatch = ./pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch;
+              kernelSrc = pkgs.gaokun3Sources.linux;
+            };
             toplevel = self.nixosConfigurations.gaokun3.config.system.build.toplevel;
           };
       };
