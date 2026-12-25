@@ -227,6 +227,35 @@ in
     Indexing-Enabled=false
   '';
 
+  # Keep XDG user directories in English (Desktop, Downloads, Pictures, ...)
+  # even when the system UI locale is zh_CN.UTF-8, so terminal paths stay
+  # convenient, Dolphin's default Places bind to English paths on first login,
+  # and apps expecting ~/Pictures/Wallpapers (e.g. Denial) work out of the box.
+  systemd.user.services.xdg-user-dirs = {
+    description = "Create standard English XDG user directories";
+    before = [ "graphical-session-pre.target" ];
+    wantedBy = [ "default.target" ];
+    serviceConfig = {
+      Type = "oneshot";
+      Environment = [ "LC_ALL=C.UTF-8" ];
+      ExecStart = "${pkgs.xdg-user-dirs}/bin/xdg-user-dirs-update";
+    };
+  };
+
+  environment.etc."xdg/autostart/xdg-user-dirs.desktop".text = ''
+    [Desktop Entry]
+    Type=Application
+    Name=User folders update
+    TryExec=${pkgs.xdg-user-dirs}/bin/xdg-user-dirs-update
+    Exec=${pkgs.coreutils}/bin/env LC_ALL=C.UTF-8 ${pkgs.xdg-user-dirs}/bin/xdg-user-dirs-update
+    StartupNotify=false
+    NoDisplay=true
+
+    X-GNOME-Autostart-Phase=EarlyInitialization
+    X-KDE-autostart-phase=1
+    X-systemd-skip=true
+  '';
+
   # Default live/USB admin user (standard NixOS Live: nixos / nixos, passwordless
   # sudo on Live media). Disabled automatically on systems installed via Calamares,
   # which writes the user's chosen account into hosts/gaokun3/local-install.nix.

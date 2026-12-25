@@ -152,6 +152,11 @@ in
       services.dbus.packages = [ denialPkg ];
       systemd.packages = [ denialPkg ];
 
+      # Ensure Denial's default local wallpaper folder exists out of the box
+      systemd.user.tmpfiles.rules = [
+        "d %h/Pictures/Wallpapers 0755 - - -"
+      ];
+
       environment.etc."systemd/system-sleep/denial-suspend-mode".source =
         "${denialPkg}/lib/systemd/system-sleep/denial-suspend-mode";
       environment.etc."geoclue/conf.d/90-denial.conf".source =
