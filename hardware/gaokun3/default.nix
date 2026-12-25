@@ -12,6 +12,7 @@
     ./stylus.nix
     ./video-camera.nix
     ./fingerprint.nix
+    ./power.nix
   ];
 
   # SC8280XP has no discrete TPM2; avoid noisy pcrlock failures on boot.
@@ -25,8 +26,7 @@
     SUBSYSTEM=="backlight", KERNEL=="ae96000.dsi.0", TAG-="systemd"
   '';
 
-  # Power management and thermal tuning
-  services.power-profiles-daemon.enable = true;
+  # Power & thermal profiles are configured in ./power.nix (TuneD + tuned-ppd).
 
   # BBRv3 congestion control (built by linux-7.4.y-gaokun-desktop flavor).
   # Drop kernel.sysrq because CONFIG_MAGIC_SYSRQ is disabled in gaokun3.config.
