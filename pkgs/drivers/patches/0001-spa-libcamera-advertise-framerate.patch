@@ -1,0 +1,46 @@
+--- a/spa/plugins/libcamera/libcamera-source.cpp
++++ b/spa/plugins/libcamera/libcamera-source.cpp
+@@ -634,6 +634,30 @@ spa_libcamera_enum_format(struct impl *impl, struct port *port, int seq,
+ 		spa_pod_builder_rectangle(&b, frameSize.width, frameSize.height);
+ 	}
+ 
++	{
++		uint32_t max_fps = 30;
++		const auto &controls = impl->camera->controls();
++		auto fd_it = controls.find(libcamera::controls::FRAME_DURATION_LIMITS);
++		if (fd_it != controls.end()) {
++			int64_t min_us = fd_it->second.min().get<int64_t>();
++			if (min_us > 0) {
++				int64_t fps = (1000000LL + min_us / 2) / min_us;
++				if (fps < 1)
++					fps = 1;
++				if (fps > 120)
++					fps = 120;
++				max_fps = static_cast<uint32_t>(fps);
++			}
++		}
++		uint32_t def_fps = max_fps > 30 ? 30 : max_fps;
++		spa_pod_builder_prop(&b, SPA_FORMAT_VIDEO_framerate, 0);
++		spa_pod_builder_push_choice(&b, &f[1], SPA_CHOICE_Range, 0);
++		spa_pod_builder_fraction(&b, def_fps, 1);
++		spa_pod_builder_fraction(&b, 0, 1);
++		spa_pod_builder_fraction(&b, max_fps, 1);
++		spa_pod_builder_pop(&b, &f[1]);
++	}
++
+ 	if (streamConfig.colorSpace) {
+ 		auto colorimetry = color_space_to_colorimetry(*streamConfig.colorSpace);
+ 
+@@ -1421,6 +1445,12 @@ int port_get_format(struct impl *impl, struct port *port,
+ 			SPA_FORMAT_VIDEO_format,    SPA_POD_Id(port->current_format->info.raw.format),
+ 			SPA_FORMAT_VIDEO_size,      SPA_POD_Rectangle(&port->current_format->info.raw.size),
+ 			0);
++		if (port->current_format->info.raw.framerate.denom > 0) {
++			spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_framerate, 0);
++			spa_pod_builder_fraction(builder,
++				port->current_format->info.raw.framerate.num,
++				port->current_format->info.raw.framerate.denom);
++		}
+ 		break;
+ 	case SPA_MEDIA_SUBTYPE_mjpg:
+ 	case SPA_MEDIA_SUBTYPE_jpeg:

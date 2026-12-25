@@ -1,0 +1,40 @@
+{
+  "nodes": {
+    "flclash-aur": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797819271,
+        "narHash": "sha256-U6DTL9v1SgYbLzmNj3f4X4Tcjr4Gx3gJIWwjwNfXUdc=",
+        "type": "tarball",
+        "url": "https://aur.archlinux.org/cgit/aur.git/snapshot/flclash-bin.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://aur.archlinux.org/cgit/aur.git/snapshot/flclash-bin.tar.gz"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "narHash": "sha256-vaHcLEvJYSWZxA8JACbMyoInlrige/XJbC8mJBsitds=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "flclash-aur": "flclash-aur",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

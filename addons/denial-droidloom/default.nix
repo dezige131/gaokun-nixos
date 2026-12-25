@@ -1,0 +1,313 @@
+# Standalone NixOS module for integrating Denial (Wayland compositor) and
+# Droidloom (Android apps in native Wayland windows) onto Huawei MateBook E Go
+# (gaokun3 / SC8280XP / aarch64-linux), plus optional gaokun3-dev/mesa Turnip
+# patches and Linux 7.4 Rust Binder kernel support.
+#
+# All Denial and Droidloom versions & SHA256 hashes are read purely from the
+# `denial-aarch64-db` and `droidloom-aarch64-db` flake inputs — just run
+# `nix flake update` like any normal NixOS flake!
+{
+  denial-aarch64-db,
+  droidloom-aarch64-db,
+}:
+{
+  self,
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+
+let
+  cfgDenial = config.gaokun3.denial;
+  cfgDroidloom = config.gaokun3.droidloom;
+  cfgMesa = config.gaokun3.mesa;
+
+  denialPkg = pkgs.callPackage ./pkgs/denial.nix {
+    denialDb = denial-aarch64-db;
+    withPluginManager = cfgDenial.plugins.enable;
+  };
+
+  droidloomPkg = pkgs.callPackage ./pkgs/droidloom.nix {
+    droidloomDb = droidloom-aarch64-db;
+    inherit (cfgDroidloom) gapps;
+    withGui = cfgDroidloom.gui;
+  };
+
+  droidloomPwLocationShim = pkgs.callPackage ./pkgs/droidloom-pw-location-shim.nix { };
+
+  gaokun3MesaPkg = import ./pkgs/mesa-gaokun3.nix { inherit pkgs; };
+
+  gaokun3Sources = pkgs.callPackage (self + "/pkgs/sources.nix") { };
+  baseConfigFile =
+    if builtins.pathExists (self + "/pkgs/kernel/gaokun3.config") then
+      self + "/pkgs/kernel/gaokun3.config"
+    else
+      self + "/pkgs/gaokun3.config";
+  baseKernelPatch =
+    if builtins.pathExists (self + "/pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch") then
+      self + "/pkgs/kernel/patches/0001-fpcmd-fte7001-retry.patch"
+    else
+      self + "/pkgs/patches/0001-fpcmd-fte7001-retry.patch";
+  binderKernel = import ./pkgs/kernel-binder.nix {
+    inherit pkgs baseConfigFile baseKernelPatch;
+    kernelSrc = gaokun3Sources.linux;
+  };
+in
+{
+  options.gaokun3 = {
+    denial = {
+      enable = lib.mkEnableOption "Denial Wayland compositor & Flutter/GPUI desktop shell (aarch64)";
+
+      plugins.enable = lib.mkEnableOption "Denial Plugin Manager (denial-plugin-manager)";
+
+      polkitAgent = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Run Denial's built-in PolicyKit authentication agent inside Denial sessions.";
+        };
+        command = lib.mkOption {
+          type = lib.types.str;
+          default = "${denialPkg}/bin/denial-polkit-agent";
+          description = "Executable path for the Denial PolicyKit agent.";
+        };
+      };
+
+      ddc.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable I2C device access for external monitor DDC/CI controls in Denial.";
+      };
+    };
+
+    droidloom = {
+      enable = lib.mkEnableOption "Droidloom Android-in-Wayland runtime (aarch64)";
+
+      gapps = lib.mkEnableOption "Google Play services & Play Store (must be chosen before first Android start)";
+
+      gui = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Install the optional GPUI Droidloom manager window (droidloom-gui).";
+      };
+
+      enableBinderKernel = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Rebuild the Gaokun3 Linux 7.4 EL2 kernel with CONFIG_RUST=y,
+          CONFIG_ANDROID_BINDER_IPC_RUST=y, and CONFIG_SCHEDSTATS=y (required
+          by Droidloom because Linux 7.4 removed the legacy C binder driver).
+          Disable temporarily if you want to install packages first without a kernel rebuild.
+        '';
+      };
+    };
+
+    mesa = {
+      useGaokun3Mesa = lib.mkEnableOption ''
+        Use Mesa patched with gaokun3-dev/mesa (mesa-26.3.3-gaokun3) Freedreno/Turnip a6xx fixes
+        (a6xx preemption + realtime queue priority, NV12/P010 2D paths, Genshin/semaphore fixes).
+        Applied only to hardware.graphics.package so KDE/Qt6 packages do not rebuild
+      '';
+    };
+  };
+
+  config = lib.mkMerge [
+    # -------------------------------------------------------------------------
+    # 1. Denial Wayland Compositor (coexists cleanly with KDE Plasma 6 in SDDM)
+    # -------------------------------------------------------------------------
+    (lib.mkIf cfgDenial.enable {
+      environment.systemPackages = [
+        denialPkg
+        pkgs.zenity
+      ];
+
+      fonts.packages = [
+        pkgs.source-han-sans
+        pkgs.noto-fonts-color-emoji
+      ];
+
+      services.displayManager.sessionPackages = [ denialPkg ];
+      services.graphical-desktop.enable = true;
+
+      security.polkit.enable = true;
+      security.rtkit.enable = true;
+      hardware.i2c.enable = lib.mkDefault cfgDenial.ddc.enable;
+      programs.dconf.enable = lib.mkDefault true;
+      programs.xwayland.enable = lib.mkDefault true;
+
+      services.dbus.packages = [ denialPkg ];
+      systemd.packages = [ denialPkg ];
+
+      environment.etc."systemd/system-sleep/denial-suspend-mode".source =
+        "${denialPkg}/lib/systemd/system-sleep/denial-suspend-mode";
+      environment.etc."geoclue/conf.d/90-denial.conf".source =
+        "${denialPkg}/etc/geoclue/conf.d/90-denial.conf";
+      # On Qualcomm msm_dpu (SC8280XP), SDDM's kwin_wayland leaves the primary
+      # DRM plane at zpos=255 while overlay planes stay at zpos=0. Denial's
+      # hardware underlay promotion places the opaque XR30 wallpaper on the
+      # primary plane (stage 2) above the transparent AR24 desktop shell overlay
+      # (stage 1), hiding the entire desktop behind the wallpaper. Disabling
+      # hardware plane promotion keeps full 120Hz Vulkan Impeller composition
+      # on the primary plane.
+      environment.etc."denial/session.conf".text = lib.mkDefault ''
+        # Gaokun3 (SC8280XP / msm_dpu): avoid primary zpos=255 covering overlay zpos=0
+        export DENIAL_PLANES=off
+      '';
+      environment.etc."denial/outputs.conf".text = lib.mkDefault ''
+        # Huawei MateBook E Go (gaokun3) 12.35" 1600x2560 portrait panel:
+        # default landscape (270° CCW = 90° CW, matching KWin Rotated270 / fbcon=rotate:1)
+        # and 2.0x HiDPI scaling (1280x800 logical, crisp integer scaling for touch).
+        primary=DSI-1
+        transform=DSI-1,270
+        scale=DSI-1,2.0
+      '';
+
+      systemd.user.services.denial-polkit-agent = {
+        enable = cfgDenial.polkitAgent.enable;
+        description = "PolicyKit authentication agent for Denial";
+        documentation = [ "https://github.com/denialwm/denial" ];
+        wantedBy = [ "denial-session.target" ];
+        partOf = [ "denial-session.target" ];
+        after = [ "graphical-session-pre.target" ];
+        serviceConfig = {
+          ExecStart = [
+            ""
+            cfgDenial.polkitAgent.command
+          ];
+          Restart = "on-failure";
+          RestartSec = "250ms";
+        };
+      };
+
+      xdg.portal = {
+        enable = lib.mkDefault true;
+        wlr = {
+          enable = true;
+          settings.screencast = {
+            chooser_type = "dmenu";
+            chooser_cmd = "GDK_DEBUG=no-portals ${pkgs.zenity}/bin/zenity --list --title='Share your screen' --text='Choose a source to share' --column='Source' --width=520 --height=320";
+          };
+        };
+        extraPortals = [
+          denialPkg
+          pkgs.xdg-desktop-portal-gtk
+        ];
+        config.denial = {
+          default = [ "gtk" ];
+          "org.freedesktop.impl.portal.Settings" = [
+            "denial"
+            "gtk"
+          ];
+          "org.freedesktop.impl.portal.Access" = [
+            "denial"
+            "gtk"
+          ];
+          "org.freedesktop.impl.portal.AppChooser" = [
+            "denial"
+            "gtk"
+          ];
+          "org.freedesktop.impl.portal.FileChooser" = [
+            "denial"
+            "gtk"
+          ];
+          "org.freedesktop.impl.portal.RemoteDesktop" = "denial";
+          "org.freedesktop.impl.portal.Inhibit" = "denial";
+          "org.freedesktop.impl.portal.ScreenCast" = "wlr";
+          "org.freedesktop.impl.portal.Screenshot" = "wlr";
+        };
+      };
+    })
+
+    # -------------------------------------------------------------------------
+    # 2. Droidloom Android-in-Wayland Runtime
+    # -------------------------------------------------------------------------
+    (lib.mkIf cfgDroidloom.enable {
+      environment.systemPackages = [
+        droidloomPkg
+        pkgs.android-tools
+        pkgs.e2fsprogs
+        pkgs.gnutar
+        pkgs.iproute2
+        pkgs.iptables
+        pkgs.nftables
+        pkgs.zstd
+      ];
+
+      systemd.packages = [ droidloomPkg ];
+      services.udev.packages = [ droidloomPkg ];
+      security.polkit.enable = true;
+      services.pipewire.enable = lib.mkDefault true;
+
+      boot.kernelModules = [
+        "veth"
+        "nf_tables"
+        "overlay"
+        "squashfs"
+        "fuse"
+      ];
+
+      systemd.mounts = [
+        {
+          what = "${droidloomPkg}/lib/droidloom";
+          where = "/usr/lib/droidloom";
+          type = "none";
+          options = "bind,ro";
+          wantedBy = [ "local-fs.target" ];
+          mountConfig.LazyUnmount = true;
+        }
+      ];
+
+      systemd.tmpfiles.rules =
+        [
+          "L+ /usr/share/droidloom - - - - ${droidloomPkg}/share/droidloom"
+        ]
+        ++ map (name: "L+ /usr/bin/${name} - - - - ${droidloomPkg}/bin/${name}") (
+          [
+            "droidloom-applications"
+            "droidloom-audio"
+            "droidloom-devices"
+            "droidloom-doctor"
+            "droidloom-gpu-server"
+            "droidloom-supervisor"
+            "droidloom-wayland"
+            "droidloomctl"
+            "droidloomd"
+          ]
+          ++ lib.optional cfgDroidloom.gui "droidloom-gui"
+        );
+
+      systemd.user.services.droidloom = {
+        enableDefaultPath = false;
+        restartIfChanged = false;
+      };
+
+      systemd.user.services.droidloom-devices = {
+        environment.LD_PRELOAD = "${droidloomPwLocationShim}/lib/libdroidloom-pw-location-shim.so";
+      };
+
+      systemd.services.droidloomd = {
+        path = [ "/run/current-system/sw" ];
+        restartIfChanged = false;
+      };
+    })
+
+    # -------------------------------------------------------------------------
+    # 3. Linux 7.4 Rust Binder kernel (required for Droidloom binderfs)
+    #    Priority 90 overrides mkDefault (1000) in hardware/gaokun3/kernel.nix,
+    #    while still letting #gaokun3-calamares's mkForce (50) reuse an
+    #    already-built running kernel during quick rebuilds.
+    # -------------------------------------------------------------------------
+    (lib.mkIf (cfgDroidloom.enable && cfgDroidloom.enableBinderKernel) {
+      boot.kernelPackages = lib.mkOverride 90 (pkgs.linuxPackagesFor binderKernel);
+    })
+
+    # -------------------------------------------------------------------------
+    # 4. Optional gaokun3-dev/mesa Turnip a6xx override (zero KDE/Qt6 rebuild!)
+    # -------------------------------------------------------------------------
+    (lib.mkIf cfgMesa.useGaokun3Mesa {
+      hardware.graphics.package = lib.mkForce gaokun3MesaPkg;
+    })
+  ];
+}

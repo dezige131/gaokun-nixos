@@ -1,0 +1,1119 @@
+diff --git a/src/freedreno/ci/freedreno-a702-fails.txt b/src/freedreno/ci/freedreno-a702-fails.txt
+index 9a90edbd6ce4..8f1017b93169 100644
+--- a/src/freedreno/ci/freedreno-a702-fails.txt
++++ b/src/freedreno/ci/freedreno-a702-fails.txt
+@@ -107,12 +107,6 @@ dEQP-VK.shader_object.misc.state.pipeline.vert.depth.bias,Fail
+ dEQP-VK.shader_object.misc.state.pipeline.vert_frag.depth.bias,Fail
+ gmem-dEQP-VK.shader_object.misc.state.pipeline.vert.depth.bias,Fail
+ 
+-dEQP-VK.ycbcr.copy.a1b5g5r5_unorm_pack16.g8_b8r8_2plane_420_unorm.optimal_optimal,Fail
+-dEQP-VK.ycbcr.copy.a4b4g4r4_unorm_pack16.g8_b8r8_2plane_420_unorm.optimal_optimal,Fail
+-dEQP-VK.ycbcr.copy.b5g6r5_unorm_pack16.g8_b8r8_2plane_420_unorm.optimal_optimal,Fail
+-dEQP-VK.ycbcr.copy.r16_unorm.g8_b8r8_2plane_420_unorm.optimal_optimal,Fail
+-gmem-dEQP-VK.ycbcr.copy.a4b4g4r4_unorm_pack16.g8_b8r8_2plane_420_unorm.optimal_optimal,Fail
+-
+ # Only failing with GMEM
+ gmem-dEQP-VK.memory.pipeline_barrier.host_write_storage_buffer.1048576,Fail
+ gmem-dEQP-VK.memory.pipeline_barrier.host_write_storage_texel_buffer.1024,Fail
+diff --git a/src/freedreno/fdl/fd6_format_table.c b/src/freedreno/fdl/fd6_format_table.c
+index 28644f9ff6a1..7affbdadc725 100644
+--- a/src/freedreno/fdl/fd6_format_table.c
++++ b/src/freedreno/fdl/fd6_format_table.c
+@@ -230,6 +230,9 @@ static const struct fd6_format formats[PIPE_FORMAT_COUNT] = {
+    _TC(Z32_FLOAT_S8X24_UINT, 32_FLOAT,          WZYX),
+    _TC(X32_S8X24_UINT,       8_UINT,            WZYX),
+ 
++   _TC(X6R10_UNORM,          P010_Y,            WZYX),
++   _TC(X6R10X6G10_UNORM,     P010_UV,           WZYX),
++
+    /* special format for blits: */
+    _TC(Z24_UNORM_S8_UINT_AS_R8G8B8A8, Z24_UNORM_S8_UINT_AS_R8G8B8A8, WZYX),
+ 
+@@ -386,6 +389,7 @@ static const struct fd6_format formats[PIPE_FORMAT_COUNT] = {
+    _T_(R8_G8B8_420_UNORM, R8_G8B8_2PLANE_420_UNORM, WZYX), /* Gallium NV12 */
+    _T_(G8_B8R8_420_UNORM, R8_G8B8_2PLANE_420_UNORM, WZYX), /* Vulkan NV12 */
+    _T_(G8_B8_R8_420_UNORM, R8_G8_B8_3PLANE_420_UNORM, WZYX),
++   _T_(X6G10_X6B10X6R10_420_UNORM,  P010,       WZYX),
+ };
+ /* clang-format on */
+ 
+diff --git a/src/freedreno/fdl/fd6_layout.c b/src/freedreno/fdl/fd6_layout.c
+index 19c38a2d031a..163c6d209643 100644
+--- a/src/freedreno/fdl/fd6_layout.c
++++ b/src/freedreno/fdl/fd6_layout.c
+@@ -36,6 +36,12 @@ fdl6_get_ubwc_blockwidth(const struct fdl_layout *layout,
+ 
+    unsigned num_planes = util_format_get_num_planes(layout->format);
+ 
++   if (layout->format == PIPE_FORMAT_X6R10_UNORM) {
++      *blockwidth = 32;
++      *blockheight = 4;
++      return;
++   }
++
+    /* special case for r8g8 and UV plane (plane 1) of 2-plane YUV formats */
+    if (fdl6_is_r8g8_layout(layout) || (num_planes == 2 && layout->plane == 1)) {
+       *blockwidth = 16;
+diff --git a/src/freedreno/fdl/fd6_view.cc b/src/freedreno/fdl/fd6_view.cc
+index 03b0d4db6359..82c6c340ff88 100644
+--- a/src/freedreno/fdl/fd6_view.cc
++++ b/src/freedreno/fdl/fd6_view.cc
+@@ -45,6 +45,7 @@ fdl6_format_swiz(enum pipe_format format, bool has_z24uint_s8uint,
+    case PIPE_FORMAT_B8G8_R8G8_UNORM:
+    case PIPE_FORMAT_G8_B8R8_420_UNORM:
+    case PIPE_FORMAT_G8_B8_R8_420_UNORM:
++   case PIPE_FORMAT_X6G10_X6B10X6R10_420_UNORM:
+       /* These formats are currently only used for Vulkan, and border colors
+        * aren't allowed on these formats in Vulkan because, from the
+        * description of VkImageViewCreateInfo:
+diff --git a/src/freedreno/fdl/freedreno_layout.h b/src/freedreno/fdl/freedreno_layout.h
+index da66c6fa60dd..05a9f3b37018 100644
+--- a/src/freedreno/fdl/freedreno_layout.h
++++ b/src/freedreno/fdl/freedreno_layout.h
+@@ -345,6 +345,15 @@ void fdl6_get_ubwc_macrotile_size(const struct fdl_layout *layout,
+                                   uint32_t *macrotile_width,
+                                   uint32_t *macrotile_height);
+ 
++static inline bool
++fdl_format_is_r8g8(enum pipe_format format)
++{
++   const struct util_format_description *desc = util_format_description(format);
++
++   return desc->layout == UTIL_FORMAT_LAYOUT_PLAIN && desc->nr_channels == 2 &&
++          desc->channel[0].size == 8 && desc->channel[1].size == 8;
++}
++
+ /* Single-sampled non-mutable R8G8 textures have a special UBWC block layout
+  * that's different from the normal cpp=2 layout. Return true if this layout
+  * is in use.
+@@ -352,8 +361,7 @@ void fdl6_get_ubwc_macrotile_size(const struct fdl_layout *layout,
+ static inline bool
+ fdl6_is_r8g8_layout(const struct fdl_layout *layout)
+ {
+-   return layout->cpp == 2 &&
+-          util_format_get_nr_components(layout->format) == 2 &&
++   return layout->cpp == 2 && fdl_format_is_r8g8(layout->format) &&
+           !layout->is_mutable;
+ }
+ 
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index af8db3003b00..9d15ce904c2b 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -4347,8 +4347,18 @@ read_phi_src(struct ir3_context *ctx, struct ir3_block *blk,
+    nir_foreach_phi_src (nsrc, nphi) {
+       if (blk->nblock == nsrc->pred) {
+          if (nir_src_is_undef(nsrc->src)) {
+-            /* Create an ir3 undef */
+-            return NULL;
++            /* Write 0 at the end of the predecessor, like emit_undef() does
++             * for every other undefined value. A phi source left undefined
++             * keeps whatever is in the register on this edge, and apps that
++             * read uninitialized variables, or leave a fragment output
++             * unwritten on some path, then get stale values.
++             */
++            type_t type =
++               utype_for_size(ir3_bitsize(ctx, nphi->def.bit_size));
++            struct ir3_builder build =
++               ir3_builder_at(ir3_before_terminator(blk));
++            return create_immed_typed_shared(
++               &build, 0, type, phi->dsts[0]->flags & IR3_REG_SHARED);
+          } else {
+             /* We need to insert the move at the end of the block */
+             struct ir3_block *old_block = ctx->block;
+diff --git a/src/freedreno/vulkan/00-turnip-defaults.conf b/src/freedreno/vulkan/00-turnip-defaults.conf
+index 7984458aae25..9a04e9a57509 100644
+--- a/src/freedreno/vulkan/00-turnip-defaults.conf
++++ b/src/freedreno/vulkan/00-turnip-defaults.conf
+@@ -137,5 +137,29 @@
+              -->
+              <option name="force_vk_vendor" value="0x1002" />
+         </application>
++        <!--
++            WeChat's Flutter engine (Impeller) waits twice on the semaphore of
++            one swapchain acquire and then hangs in vkQueueSubmit.
++        -->
++        <application name="WeChat" executable_regexp="^com[.]tencent[.]mm(:.*)?$">
++            <option name="tu_drop_unsignaled_binary_waits" value="true" />
++        </application>
++        <!-- Genshin Impact invalidates depth that a later pass still samples
++             or tests against. Through ANGLE this becomes STORE_OP_DONT_CARE
++             and LOAD_OP_DONT_CARE, so passes rendered in GMEM lose the depth
++             and water disappears in some frames. Global release, CN release
++             and its bilibili build. -->
++        <application name="Genshin Impact" executable="com.miHoYo.GenshinImpact">
++            <option name="tu_dont_care_as_load" value="true" />
++            <option name="tu_dont_care_as_store" value="true" />
++        </application>
++        <application name="Genshin Impact (CN)" executable="com.miHoYo.Yuanshen">
++            <option name="tu_dont_care_as_load" value="true" />
++            <option name="tu_dont_care_as_store" value="true" />
++        </application>
++        <application name="Genshin Impact (CN, bilibili)" executable="com.miHoYo.ys.bilibili">
++            <option name="tu_dont_care_as_load" value="true" />
++            <option name="tu_dont_care_as_store" value="true" />
++        </application>
+     </device>
+ </driconf>
+diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
+index 5ae669233ee1..04941ad99ff6 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.cc
++++ b/src/freedreno/vulkan/tu_clear_blit.cc
+@@ -187,7 +187,7 @@ format_to_ifmt(enum pipe_format format)
+       return R2D_FLOAT32;
+    if (format == PIPE_FORMAT_S8_UINT)
+       return R2D_INT8;
+-   if (format == PIPE_FORMAT_A8_UNORM)
++   if (format == PIPE_FORMAT_A8_UNORM || format == PIPE_FORMAT_Y8_UNORM)
+       return R2D_UNORM8;
+    if (format == PIPE_FORMAT_R9G9B9E5_FLOAT)
+       return R2D_FLOAT16;
+@@ -431,6 +431,9 @@ r2d_clear_value(struct tu_cmd_buffer *cmd,
+ {
+    uint32_t clear_value[4] = {};
+ 
++   if (format == PIPE_FORMAT_Y8_UNORM)
++      format = PIPE_FORMAT_R8_UNORM;
++
+    switch (format) {
+    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+    case PIPE_FORMAT_Z24X8_UNORM:
+@@ -670,6 +673,19 @@ r2d_dst_buffer(struct tu_cs *cs, enum pipe_format format, uint64_t va, uint32_t
+                    A6XX_RB_A2D_DEST_BUFFER_PITCH(pitch));
+ }
+ 
++static bool
++r2d_format_is_yuv(enum a6xx_format fmt)
++{
++   switch (fmt) {
++   case FMT6_NV12_Y:
++   case FMT6_P010_Y:
++   case FMT6_P010_UV:
++      return true;
++   default:
++      return false;
++   }
++}
++
+ template <chip CHIP>
+ static void
+ r2d_setup_common(struct tu_cmd_buffer *cmd,
+@@ -680,6 +696,7 @@ r2d_setup_common(struct tu_cmd_buffer *cmd,
+                  unsigned blit_param,
+                  bool clear,
+                  bool ubwc,
++                 bool dst_tiled,
+                  bool scissor)
+ {
+    if (!cmd->state.pass && cmd->device->dbg_renderpass_stomp_cs) {
+@@ -690,6 +707,14 @@ r2d_setup_common(struct tu_cmd_buffer *cmd,
+    fixup_dst_format(src_format, &dst_format, &fmt);
+    enum a6xx_2d_ifmt ifmt = format_to_ifmt(dst_format);
+ 
++   /* Like the destination, RB and GRAS have to use FMT6_NV12_Y for the Y
++    * plane of NV12 whenever it's tiled, even if it isn't compressed
++    * (e.g. on a702, which doesn't support UBWC yet).
++    */
++   enum a6xx_format blt_fmt =
++      dst_format == PIPE_FORMAT_Y8_UNORM && dst_tiled ? FMT6_NV12_Y : fmt;
++   bool is_yuv = r2d_format_is_yuv(blt_fmt);
++
+    enum a6xx_a2d_pixel_op pixel_op = PIXEL_OP_DISABLED;
+    enum adreno_rb_blend_factor color_src_factor = FACTOR_ZERO;
+    enum adreno_rb_blend_factor color_dst_factor = FACTOR_ZERO;
+@@ -723,21 +748,25 @@ r2d_setup_common(struct tu_cmd_buffer *cmd,
+    tu_cs_emit_regs(cs, A6XX_RB_A2D_BLT_CNTL(
+       .rotate = static_cast<enum a6xx_rotation>(blit_param),
+       .solid_color = clear,
+-      .color_format = fmt,
++      .color_format = blt_fmt,
+       .scissor = scissor,
+-      .is_src_yuv = fmt == FMT6_Z24_UNORM_S8_UINT_AS_R8G8B8A8 && !clear,
++      .is_src_yuv = (fmt == FMT6_Z24_UNORM_S8_UINT_AS_R8G8B8A8 && !clear) ||
++                    is_yuv,
+       .mask = 0xf,
+       .ifmt = util_format_is_srgb(dst_format) ? R2D_UNORM8_SRGB : ifmt,
++      .linear_yuv = is_yuv,
+    ));
+ 
+    tu_cs_emit_regs(cs, GRAS_A2D_BLT_CNTL(CHIP,
+       .rotate = static_cast<enum a6xx_rotation>(blit_param),
+       .solid_color = clear,
+-      .color_format = fmt,
++      .color_format = blt_fmt,
+       .scissor = scissor,
+-      .is_src_yuv = fmt == FMT6_Z24_UNORM_S8_UINT_AS_R8G8B8A8 && !clear,
++      .is_src_yuv = (fmt == FMT6_Z24_UNORM_S8_UINT_AS_R8G8B8A8 && !clear) ||
++                    is_yuv,
+       .mask = 0xf,
+       .ifmt = util_format_is_srgb(dst_format) ? R2D_UNORM8_SRGB : ifmt,
++      .linear_yuv = is_yuv,
+    ));
+ 
+    if (CHIP > A6XX) {
+@@ -774,6 +803,7 @@ r2d_setup(struct tu_cmd_buffer *cmd,
+           unsigned blit_param,
+           bool clear,
+           bool ubwc,
++          bool dst_tiled,
+           VkSampleCountFlagBits src_samples,
+           VkSampleCountFlagBits dst_samples)
+ {
+@@ -783,7 +813,7 @@ r2d_setup(struct tu_cmd_buffer *cmd,
+       tu_emit_cache_flush_ccu<CHIP>(cmd, cs, TU_CMD_CCU_SYSMEM);
+    }
+ 
+-   r2d_setup_common<CHIP>(cmd, cs, src_format, dst_format, aspect_mask, blit_param, clear, ubwc, false);
++   r2d_setup_common<CHIP>(cmd, cs, src_format, dst_format, aspect_mask, blit_param, clear, ubwc, dst_tiled, false);
+ }
+ 
+ static void
+@@ -1882,6 +1912,7 @@ r3d_setup(struct tu_cmd_buffer *cmd,
+           unsigned blit_param,
+           bool clear,
+           bool ubwc,
++          bool dst_tiled,
+           VkSampleCountFlagBits src_samples,
+           VkSampleCountFlagBits dst_samples)
+ {
+@@ -2089,6 +2120,7 @@ struct blit_ops {
+                  unsigned blit_param, /* CmdBlitImage: rotation in 2D path and z scaling in 3D path */
+                  bool clear,
+                  bool ubwc,
++                 bool dst_tiled, /* only matters for formats like Y8 whose HW format depends on tiling */
+                  VkSampleCountFlagBits src_samples,
+                  VkSampleCountFlagBits dst_samples);
+    void (*run)(struct tu_cmd_buffer *cmd, struct tu_cs *cs);
+@@ -2454,7 +2486,7 @@ tu6_clear_lrz(struct tu_cmd_buffer *cmd,
+    const unsigned lrz_buffers = CHIP >= A7XX ? 2 : 1;
+    for (unsigned i = 0; i < lrz_buffers; i++) {
+       ops->setup(cmd, cs, PIPE_FORMAT_Z16_UNORM, PIPE_FORMAT_Z16_UNORM,
+-                 VK_IMAGE_ASPECT_DEPTH_BIT, 0, true, false,
++                 VK_IMAGE_ASPECT_DEPTH_BIT, 0, true, false, false,
+                  VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+       ops->clear_value(cmd, cs, PIPE_FORMAT_Z16_UNORM, value);
+       ops->dst_buffer(cs, PIPE_FORMAT_Z16_UNORM,
+@@ -2546,7 +2578,7 @@ tu6_clear_lrz_partial(struct tu_cmd_buffer *cmd,
+ 
+          if (!any) {
+             ops->setup(cmd, cs, PIPE_FORMAT_Z16_UNORM, PIPE_FORMAT_Z16_UNORM,
+-                       VK_IMAGE_ASPECT_DEPTH_BIT, 0, true, false,
++                       VK_IMAGE_ASPECT_DEPTH_BIT, 0, true, false, false,
+                        VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+             ops->clear_value(cmd, cs, PIPE_FORMAT_Z16_UNORM, value);
+             any = true;
+@@ -2590,7 +2622,7 @@ tu6_dirty_lrz_fc(struct tu_cmd_buffer *cmd,
+    using LRZFC = fd_lrzfc_layout<CHIP>;
+    uint64_t lrz_fc_iova = image->iova + image->lrz_layout.lrz_fc_offset;
+    ops->setup(cmd, cs, PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32_UINT,
+-              VK_IMAGE_ASPECT_COLOR_BIT, 0, true, false,
++              VK_IMAGE_ASPECT_COLOR_BIT, 0, true, false, false,
+               VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+    ops->clear_value(cmd, cs, PIPE_FORMAT_R32_UINT, &clear);
+    ops->dst_buffer(cs, PIPE_FORMAT_R32_UINT,
+@@ -2760,6 +2792,7 @@ tu6_blit_image(struct tu_cmd_buffer *cmd,
+ 
+    ops->setup(cmd, cs, src_format, dst_format, info->dstSubresource.aspectMask,
+               blit_param, false, dst_image->layout[0].ubwc,
++              dst_image->layout[0].tile_mode,
+               static_cast<VkSampleCountFlagBits>(src_image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+ 
+@@ -2916,14 +2949,8 @@ tu_copy_buffer_to_image(struct tu_cmd_buffer *cmd,
+       src_format = PIPE_FORMAT_S8_UINT;
+    }
+ 
+-   /* note: could use "R8_UNORM" when no UBWC */
+    bool has_unaligned = CHIP >= A7XX; /* If unaligned buffer copies are supported. */
+    unsigned blit_param = 0;
+-   if (src_format == PIPE_FORMAT_Y8_UNORM) {
+-      ops = &r3d_ops<CHIP>;
+-      blit_param = R3D_COPY;
+-      has_unaligned = false;
+-   }
+ 
+    VkOffset3D offset = info->imageOffset;
+    VkExtent3D extent = info->imageExtent;
+@@ -2949,6 +2976,7 @@ tu_copy_buffer_to_image(struct tu_cmd_buffer *cmd,
+ 
+    ops->setup(cmd, cs, src_format, dst_format,
+               info->imageSubresource.aspectMask, blit_param, false, dst_image->layout[0].ubwc,
++              dst_image->layout[0].tile_mode,
+               static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+ 
+@@ -3153,12 +3181,7 @@ tu_copy_image_to_buffer(struct tu_cmd_buffer *cmd,
+       dst_format = PIPE_FORMAT_S8_UINT;
+    }
+ 
+-   /* note: could use "R8_UNORM" when no UBWC */
+    unsigned blit_param = 0;
+-   if (dst_format == PIPE_FORMAT_Y8_UNORM) {
+-      ops = &r3d_ops<CHIP>;
+-      blit_param = R3D_COPY;
+-   }
+ 
+    VkOffset3D offset = info->imageOffset;
+    VkExtent3D extent = info->imageExtent;
+@@ -3186,7 +3209,7 @@ tu_copy_image_to_buffer(struct tu_cmd_buffer *cmd,
+                                        vk_buffer_address(&dst_buffer->vk, info->bufferOffset),
+                                        layer_size * layers, unaligned_store);
+ 
+-   ops->setup(cmd, cs, src_format, dst_format, VK_IMAGE_ASPECT_COLOR_BIT, blit_param, false, false,
++   ops->setup(cmd, cs, src_format, dst_format, VK_IMAGE_ASPECT_COLOR_BIT, blit_param, false, false, false,
+               VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+ 
+    struct fdl6_view src;
+@@ -3375,8 +3398,17 @@ is_swapped_format(enum pipe_format format, bool is_mutable)
+ static bool
+ image_is_r8g8(struct tu_image *image)
+ {
+-   return image->layout[0].cpp == 2 &&
+-      vk_format_get_nr_components(image->vk.format) == 2;
++   return image->layout[0].cpp == 2 && fdl_format_is_r8g8(vk_format_to_pipe_format(image->vk.format));
++}
++
++/* Same as image_is_r8g8(), but for the plane being copied, e.g. the UV plane
++ * of NV12 uses the R8G8 layout even though the image's format isn't R8G8.
++ */
++static bool
++image_plane_is_r8g8(struct tu_image *image, VkImageAspectFlags aspect_mask)
++{
++   const struct fdl_layout *layout = &image->layout[tu6_plane_index(image->vk.format, aspect_mask)];
++   return layout->cpp == 2 && fdl_format_is_r8g8(layout->format);
+ }
+ 
+ template <chip CHIP>
+@@ -3421,13 +3453,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+    enum pipe_format dst_format = copy_format(dst_image->vk.format, info->dstSubresource.aspectMask);
+    enum pipe_format src_format = copy_format(src_image->vk.format, info->srcSubresource.aspectMask);
+ 
+-   /* note: could use "R8_UNORM" when no UBWC */
+    unsigned blit_param = 0;
+-   if (dst_format == PIPE_FORMAT_Y8_UNORM ||
+-       src_format == PIPE_FORMAT_Y8_UNORM) {
+-      ops = &r3d_ops<CHIP>;
+-      blit_param = R3D_COPY;
+-   }
+ 
+    bool use_staging_blit = false;
+ 
+@@ -3456,7 +3482,8 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+       src_format = dst_format;
+    } else if (!dst_image->layout[0].tile_mode) {
+       dst_format = src_format;
+-   } else if (image_is_r8g8(src_image) != image_is_r8g8(dst_image)) {
++   } else if (image_plane_is_r8g8(src_image, info->srcSubresource.aspectMask) !=
++              image_plane_is_r8g8(dst_image, info->dstSubresource.aspectMask)) {
+       /* We can't currently copy r8g8 images to/from other cpp=2 images,
+        * due to the different tile layout.
+        */
+@@ -3534,7 +3561,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+       };
+       fdl6_view_init<CHIP>(&staging, &staging_layout_ptr, &copy_to_args, false);
+ 
+-      ops->setup(cmd, cs, src_format, src_format, VK_IMAGE_ASPECT_COLOR_BIT, blit_param, false, false,
++      ops->setup(cmd, cs, src_format, src_format, VK_IMAGE_ASPECT_COLOR_BIT, blit_param, false, false, false,
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+       coords(ops, cmd, cs, staging_offset, src_offset, extent);
+@@ -3574,6 +3601,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+ 
+       ops->setup(cmd, cs, dst_format, dst_format, info->dstSubresource.aspectMask,
+                  blit_param, false, dst_image->layout[0].ubwc,
++                 dst_image->layout[0].tile_mode,
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+       coords(ops, cmd, cs, dst_offset, staging_offset, extent);
+@@ -3589,6 +3617,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+ 
+       ops->setup(cmd, cs, src_format, dst_format, info->dstSubresource.aspectMask,
+                  blit_param, false, dst_image->layout[0].ubwc,
++                 dst_image->layout[0].tile_mode,
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+       coords(ops, cmd, cs, dst_offset, src_offset, extent);
+@@ -3855,7 +3884,7 @@ copy_buffer(struct tu_cmd_buffer *cmd,
+ 
+    handle_buffer_unaligned_store<CHIP>(cmd, dst_va, size, unaligned_store);
+ 
+-   ops->setup(cmd, cs, format, format, VK_IMAGE_ASPECT_COLOR_BIT, 0, false, false,
++   ops->setup(cmd, cs, format, format, VK_IMAGE_ASPECT_COLOR_BIT, 0, false, false, false,
+               VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+ 
+    while (blocks) {
+@@ -3982,7 +4011,7 @@ tu_cmd_fill_buffer(VkCommandBuffer commandBuffer,
+    handle_buffer_unaligned_store<CHIP>(cmd, dstAddr, fillSize, &unaligned_store);
+ 
+    ops->setup(cmd, cs, PIPE_FORMAT_R32_UINT, PIPE_FORMAT_R32_UINT,
+-              VK_IMAGE_ASPECT_COLOR_BIT, 0, true, false,
++              VK_IMAGE_ASPECT_COLOR_BIT, 0, true, false, false,
+               VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+ 
+    VkClearValue clear_val = {};
+@@ -4077,7 +4106,8 @@ tu_CmdResolveImage2(VkCommandBuffer commandBuffer,
+       shader_resolve ? &r3d_ops<CHIP> : &r2d_ops<CHIP>;
+ 
+    ops->setup(cmd, cs, src_format, dst_format,
+-              VK_IMAGE_ASPECT_COLOR_BIT, 0, false, dst_image->layout[0].ubwc, 
++              VK_IMAGE_ASPECT_COLOR_BIT, 0, false, dst_image->layout[0].ubwc,
++              dst_image->layout[0].tile_mode,
+               shader_resolve ? src_samples : VK_SAMPLE_COUNT_1_BIT,
+               VK_SAMPLE_COUNT_1_BIT);
+ 
+@@ -4152,6 +4182,7 @@ resolve_sysmem(struct tu_cmd_buffer *cmd,
+ 
+    ops->setup(cmd, cs, src_format, dst_format,
+               VK_IMAGE_ASPECT_COLOR_BIT, 0, false, dst_fdl_view->ubwc_enabled,
++              dst->image->layout[0].tile_mode,
+               static_cast<VkSampleCountFlagBits>(src->image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(dst->image->layout[0].nr_samples));
+ 
+@@ -4294,6 +4325,7 @@ clear_image_cp_blit(struct tu_cmd_buffer *cmd,
+    }
+ 
+    ops->setup(cmd, cs, format, format, aspect_mask, 0, true, image->layout[0].ubwc,
++              image->layout[0].tile_mode,
+               static_cast<VkSampleCountFlagBits>(image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(image->layout[0].nr_samples));
+    if (e5b9g9r9_as_u32)
+@@ -5317,6 +5349,7 @@ clear_sysmem_attachment(struct tu_cmd_buffer *cmd,
+    const struct fdl6_view *fdl_view = tu_image_view_fdl_view(iview, separate_stencil);
+ 
+    ops->setup(cmd, cs, format, format, clear_mask, 0, true, fdl_view->ubwc_enabled,
++              iview->image->layout[0].tile_mode,
+               cmd->state.pass->attachments[a].samples,
+               cmd->state.pass->attachments[a].samples);
+    if (!cmd->state.per_layer_render_area) {
+@@ -5784,6 +5817,7 @@ load_3d_blit(struct tu_cmd_buffer *cmd,
+    enum pipe_format format = fdl_view->format;
+    r3d_setup<CHIP>(cmd, cs, format, format, VK_IMAGE_ASPECT_COLOR_BIT,
+                    R3D_DST_GMEM, false, fdl_view->ubwc_enabled,
++                   iview->image->layout[0].tile_mode,
+                    static_cast<VkSampleCountFlagBits>(iview->image->layout[0].nr_samples),
+                    att->samples);
+ 
+@@ -5957,6 +5991,7 @@ store_cp_blit(struct tu_cmd_buffer *cmd,
+    r2d_setup_common<CHIP>(cmd, cs, src_format, dst_format,
+                           VK_IMAGE_ASPECT_COLOR_BIT, 0, false,
+                           dst_fdl_view->ubwc_enabled,
++                          dst_iview->image->layout[0].tile_mode,
+                           true);
+    r2d_dst<CHIP>(cs, dst_fdl_view, layer, src_format);
+ 
+@@ -6062,7 +6097,8 @@ store_3d_blit(struct tu_cmd_buffer *cmd,
+    }
+ 
+    r3d_setup<CHIP>(cmd, cs, src_format, dst_format, VK_IMAGE_ASPECT_COLOR_BIT,
+-                   0, false, dst_fdl_view->ubwc_enabled, dst_samples, dst_samples);
++                   0, false, dst_fdl_view->ubwc_enabled,
++                   dst_iview->image->layout[0].tile_mode, dst_samples, dst_samples);
+ 
+    r3d_coords(cmd, cs, render_area->offset, render_area->offset, render_area->extent);
+ 
+@@ -6549,6 +6585,7 @@ blit_subsampled_apron(struct tu_cmd_buffer *cmd,
+    r3d_setup<CHIP>(cmd, cs, format, format, VK_IMAGE_ASPECT_COLOR_BIT,
+                    R3D_USE_MULTI_BLIT | R3D_OUTSIDE_PASS | R3D_OVERLAPPING,
+                    false, fdl_view->ubwc_enabled,
++                   iview->image->layout[0].tile_mode,
+                    VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
+ 
+    for (unsigned i = 0; i < count; i++) {
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 0f009168db3c..b71246fa8ea9 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -2080,7 +2080,10 @@ tu_physical_device_get_global_priority_properties(const struct tu_physical_devic
+       return;
+    }
+ 
+-   props->priorityCount = MIN2(pdevice->submitqueue_priority_count, 3);
++   /* REALTIME only makes a difference when the kernel has a higher ring to
++    * put it on, i.e. more than one ring's worth of priority levels.
++    */
++   props->priorityCount = MIN2(pdevice->submitqueue_priority_count, 4);
+    switch (props->priorityCount) {
+    case 1:
+       props->priorities[0] = VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR;
+@@ -2929,6 +2932,8 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    device->physical_device = physical_device;
+    device->device_idx = device->physical_device->device_count++;
+    device->vm_bind_fence_fd = -1;
++   device->vk.drop_unsignaled_binary_waits =
++      device->instance->drirc.debug.drop_unsignaled_binary_waits;
+ 
+    result = tu_drm_device_init(device);
+    if (result != VK_SUCCESS) {
+diff --git a/src/freedreno/vulkan/tu_drirc_gen.py b/src/freedreno/vulkan/tu_drirc_gen.py
+index b46cc2f06fea..0a4c1be97dbb 100644
+--- a/src/freedreno/vulkan/tu_drirc_gen.py
++++ b/src/freedreno/vulkan/tu_drirc_gen.py
+@@ -24,7 +24,13 @@ def declare_options():
+     debug_options = [
+         B("tu_dont_care_as_load", False,
+           "Treat VK_ATTACHMENT_LOAD_OP_DONT_CARE as LOAD_OP_LOAD, workaround on tiler GPUs for games that confuse these two load ops",
+-          c_name="dont_care_as_load")
++          c_name="dont_care_as_load"),
++        B("tu_dont_care_as_store", False,
++          "Treat VK_ATTACHMENT_STORE_OP_DONT_CARE as STORE_OP_STORE, workaround on tiler GPUs for games that read attachments after discarding them",
++          c_name="dont_care_as_store"),
++        B("tu_drop_unsignaled_binary_waits", False,
++          "Drop queue waits on binary semaphores that have no signal operation submitted, workaround for applications that wait on one swapchain acquire semaphore twice",
++          c_name="drop_unsignaled_binary_waits"),
+     ]
+ 
+     perf_options = [
+diff --git a/src/freedreno/vulkan/tu_formats.cc b/src/freedreno/vulkan/tu_formats.cc
+index 4417f8b3b94c..9ba8c25cbb7a 100644
+--- a/src/freedreno/vulkan/tu_formats.cc
++++ b/src/freedreno/vulkan/tu_formats.cc
+@@ -166,6 +166,13 @@ tu_physical_device_get_format_properties(
+    if (msrtss_out)
+       msrtss_out->optimal = true;
+ 
++   /* MSAA rendering with these formats hangs the GPU, and Vulkan doesn't allow
++    * exposing these as single-sample-only color attachments.
++    */
++   if (format == PIPE_FORMAT_X6R10_UNORM ||
++       format == PIPE_FORMAT_X6R10X6G10_UNORM)
++      supported_color = false;
++
+    if (supported_vtx)
+       buffer |= VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
+ 
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 6ef1b7855262..134d1a2e46bf 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -123,13 +123,6 @@ tu_format_for_aspect(enum pipe_format format, VkImageAspectFlags aspect_mask)
+    }
+ }
+ 
+-static bool
+-tu_is_r8g8(enum pipe_format format)
+-{
+-   return (util_format_get_blocksize(format) == 2) &&
+-          (util_format_get_nr_components(format) == 2);
+-}
+-
+ static bool
+ tu_is_r8g8_compatible(enum pipe_format format)
+ {
+@@ -456,7 +449,7 @@ format_list_reinterprets_r8g8_r16(enum pipe_format format, const VkImageFormatLi
+    for (uint32_t i = 0; i < fmt_list->viewFormatCount; i++) {
+       enum pipe_format format =
+          vk_format_to_pipe_format(fmt_list->pViewFormats[i]);
+-      if (tu_is_r8g8(format))
++      if (fdl_format_is_r8g8(format))
+          has_r8g8 = true;
+       else
+          has_non_r8g8 = true;
+@@ -717,7 +710,7 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+    }
+ 
+    /* Whether a view of the image with an R8G8 format could be made. */
+-   bool has_r8g8 = tu_is_r8g8(vk_format_to_pipe_format(image->vk.format));
++   bool has_r8g8 = fdl_format_is_r8g8(vk_format_to_pipe_format(image->vk.format));
+ 
+    /* With AHB, we could be asked to create an image with VK_IMAGE_TILING_LINEAR
+     * but gralloc doesn't know this.  So if we are explicitly told that it is
+diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+index a9ec31da0b04..ae699eb85cd3 100644
+--- a/src/freedreno/vulkan/tu_knl_drm_msm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+@@ -159,8 +159,13 @@ msm_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
+       assert(queue->priority >= 0 &&
+              queue->priority < dev->physical_device->submitqueue_priority_count);
+       struct drm_msm_submitqueue req = {
+-         .flags = (dev->physical_device->info->chip >= 7 &&
+-                   dev->physical_device->has_preemption ?
++         /* The kernel rejects this flag on a single ring unless
++          * preemption is turned off with msm.enable_preemption=0;
++          * has_preemption probes for whether it is accepted. The a6xx
++          * paths that keep state valid across preemption are shared
++          * with the KGSL backend.
++          */
++         .flags = (dev->physical_device->has_preemption ?
+                    MSM_SUBMITQUEUE_ALLOW_PREEMPT : 0),
+          .prio = queue->priority,
+       };
+diff --git a/src/freedreno/vulkan/tu_pass.cc b/src/freedreno/vulkan/tu_pass.cc
+index 8076bf4cb7d6..0e1070c0f3b2 100644
+--- a/src/freedreno/vulkan/tu_pass.cc
++++ b/src/freedreno/vulkan/tu_pass.cc
+@@ -931,6 +931,32 @@ tu_render_pass_bandwidth_config(struct tu_render_pass *pass)
+    }
+ }
+ 
++/* Load and store ops the application passed in, with the
++ * tu_dont_care_as_load / tu_dont_care_as_store workarounds applied. Ops that
++ * Turnip sets itself are left alone: those of internal MSRTSS attachments
++ * and, in dynamic rendering, of resolve attachments, of the fragment density
++ * and shading rate maps and of single-sampled attachments that MSRTSS
++ * replaces. Some of those attachments are not in GMEM, and turning their
++ * load into LOAD_OP_LOAD would load them over GMEM offset 0.
++ */
++static VkAttachmentLoadOp
++app_load_op(const struct tu_device *device, VkAttachmentLoadOp op)
++{
++   if (unlikely(device->instance->drirc.debug.dont_care_as_load) &&
++       op == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
++      return VK_ATTACHMENT_LOAD_OP_LOAD;
++   return op;
++}
++
++static VkAttachmentStoreOp
++app_store_op(const struct tu_device *device, VkAttachmentStoreOp op)
++{
++   if (unlikely(device->instance->drirc.debug.dont_care_as_store) &&
++       op == VK_ATTACHMENT_STORE_OP_DONT_CARE)
++      return VK_ATTACHMENT_STORE_OP_STORE;
++   return op;
++}
++
+ static void
+ attachment_set_ops(struct tu_device *device,
+                    struct tu_render_pass_attachment *att,
+@@ -939,13 +965,6 @@ attachment_set_ops(struct tu_device *device,
+                    VkAttachmentStoreOp store_op,
+                    VkAttachmentStoreOp stencil_store_op)
+ {
+-   if (unlikely(device->instance->drirc.debug.dont_care_as_load)) {
+-      if (load_op == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+-         load_op = VK_ATTACHMENT_LOAD_OP_LOAD;
+-      if (stencil_load_op == VK_ATTACHMENT_LOAD_OP_DONT_CARE)
+-         stencil_load_op = VK_ATTACHMENT_LOAD_OP_LOAD;
+-   }
+-
+    /* load/store ops */
+    att->remapped_clear_att = VK_ATTACHMENT_UNUSED;
+    att->clear_mask =
+@@ -1154,10 +1173,10 @@ tu_CreateRenderPass2(VkDevice _device,
+                                     att,
+                                     pCreateInfo->pAttachments[i].samples);
+       attachment_set_ops(device, att,
+-                         pCreateInfo->pAttachments[i].loadOp,
+-                         pCreateInfo->pAttachments[i].stencilLoadOp,
+-                         pCreateInfo->pAttachments[i].storeOp,
+-                         pCreateInfo->pAttachments[i].stencilStoreOp);
++                         app_load_op(device, pCreateInfo->pAttachments[i].loadOp),
++                         app_load_op(device, pCreateInfo->pAttachments[i].stencilLoadOp),
++                         app_store_op(device, pCreateInfo->pAttachments[i].storeOp),
++                         app_store_op(device, pCreateInfo->pAttachments[i].stencilStoreOp));
+    }
+ 
+    uint32_t subpass_attachment_count = 0;
+@@ -1541,11 +1560,11 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+       if (msrtss && msrtss->multisampledRenderToSingleSampledEnable &&
+           msrtss->rasterizationSamples !=
+           static_cast<VkSampleCountFlagBits>(view->image->layout->nr_samples)) {
+-         if (att_info->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD)
++         if (app_load_op(device, att_info->loadOp) == VK_ATTACHMENT_LOAD_OP_LOAD)
+             subpass->unresolve_attachments[i].attachment = att_idx;
+          else
+             subpass->unresolve_attachments[i].attachment = VK_ATTACHMENT_UNUSED;
+-         if (att_info->storeOp == VK_ATTACHMENT_STORE_OP_STORE) {
++         if (app_store_op(device, att_info->storeOp) == VK_ATTACHMENT_STORE_OP_STORE) {
+             subpass->resolve_attachments[i].attachment = att_idx;
+             att->resolve_views = info->viewMask;
+          } else {
+@@ -1555,7 +1574,7 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+          att->will_be_resolved = false;
+          attachment_set_ops(device, att, VK_ATTACHMENT_LOAD_OP_NONE,
+                             VK_ATTACHMENT_LOAD_OP_NONE,
+-                            att_info->storeOp,
++                            app_store_op(device, att_info->storeOp),
+                             VK_ATTACHMENT_STORE_OP_NONE);
+          att_is_msrtss = true;
+          subpass->samples = msrtss->rasterizationSamples;
+@@ -1563,8 +1582,9 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+          att->gmem = true;
+          att->used_views = info->viewMask;
+          att->resolve_views = 0;
+-         attachment_set_ops(device, att, att_info->loadOp,
+-                            VK_ATTACHMENT_LOAD_OP_NONE, att_info->storeOp,
++         attachment_set_ops(device, att, app_load_op(device, att_info->loadOp),
++                            VK_ATTACHMENT_LOAD_OP_NONE,
++                            app_store_op(device, att_info->storeOp),
+                             VK_ATTACHMENT_STORE_OP_NONE);
+          subpass->input_attachments[i + 1].patch_input_gmem = true;
+          subpass->unresolve_attachments[i].attachment = VK_ATTACHMENT_UNUSED;
+@@ -1642,16 +1662,20 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+          bool att_is_msrtss = false;
+          VkAttachmentLoadOp load_op =
+             (info->pDepthAttachment && info->pDepthAttachment->imageView) ?
+-               info->pDepthAttachment->loadOp : VK_ATTACHMENT_LOAD_OP_NONE_EXT;
++               app_load_op(device, info->pDepthAttachment->loadOp) :
++               VK_ATTACHMENT_LOAD_OP_NONE_EXT;
+          VkAttachmentLoadOp stencil_load_op =
+             (info->pStencilAttachment && info->pStencilAttachment->imageView) ?
+-               info->pStencilAttachment->loadOp : VK_ATTACHMENT_LOAD_OP_NONE_EXT;
++               app_load_op(device, info->pStencilAttachment->loadOp) :
++               VK_ATTACHMENT_LOAD_OP_NONE_EXT;
+          VkAttachmentStoreOp store_op =
+             (info->pDepthAttachment && info->pDepthAttachment->imageView) ?
+-               info->pDepthAttachment->storeOp : VK_ATTACHMENT_STORE_OP_NONE_EXT;
++               app_store_op(device, info->pDepthAttachment->storeOp) :
++               VK_ATTACHMENT_STORE_OP_NONE_EXT;
+          VkAttachmentStoreOp stencil_store_op =
+             (info->pStencilAttachment && info->pStencilAttachment->imageView) ?
+-               info->pStencilAttachment->storeOp : VK_ATTACHMENT_STORE_OP_NONE_EXT;
++               app_store_op(device, info->pStencilAttachment->storeOp) :
++               VK_ATTACHMENT_STORE_OP_NONE_EXT;
+          if (msrtss && msrtss->multisampledRenderToSingleSampledEnable &&
+              msrtss->rasterizationSamples !=
+              static_cast<VkSampleCountFlagBits>(view->image->layout->nr_samples)) {
+@@ -1851,7 +1875,7 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+             subpass->color_attachments[i].attachment = att_idx;
+             subpass->input_attachments[i + TU_DYN_INPUT_ATT_OFFSET].attachment = att_idx;
+             att->will_be_resolved =
+-               att_info->storeOp == VK_ATTACHMENT_STORE_OP_STORE;
++               app_store_op(device, att_info->storeOp) == VK_ATTACHMENT_STORE_OP_STORE;
+          }
+       }
+ 
+@@ -1890,10 +1914,12 @@ tu_setup_dynamic_render_pass(struct tu_cmd_buffer *cmd_buffer,
+                att->will_be_resolved =
+                   (info->pDepthAttachment &&
+                    info->pDepthAttachment->imageView &&
+-                   info->pDepthAttachment->storeOp == VK_ATTACHMENT_STORE_OP_STORE) ||
++                   app_store_op(device, info->pDepthAttachment->storeOp) ==
++                      VK_ATTACHMENT_STORE_OP_STORE) ||
+                   (info->pStencilAttachment &&
+                    info->pStencilAttachment->imageView &&
+-                   info->pStencilAttachment->storeOp == VK_ATTACHMENT_STORE_OP_STORE);
++                   app_store_op(device, info->pStencilAttachment->storeOp) ==
++                      VK_ATTACHMENT_STORE_OP_STORE);
+             }
+          }
+       }
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 654c823691cb..8e8538ab9de5 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -449,18 +449,28 @@ tu6_emit_dynamic_offset(struct tu_cs *cs,
+       if (shader->const_state.dynamic_offset_loc == UINT32_MAX)
+          return;
+ 
+-      tu_cs_emit_pkt7(cs, tu6_stage2opcode(xs->type), 3 + phys_dev->usable_sets);
+-      tu_cs_emit(cs, CP_LOAD_STATE6_0_DST_OFF(shader->const_state.dynamic_offset_loc / 4) |
++      uint32_t offset = shader->const_state.dynamic_offset_loc / 4;
++      if (xs->constlen <= offset)
++         return;
++
++      uint32_t num_units =
++         MIN2(DIV_ROUND_UP(phys_dev->usable_sets, 4), xs->constlen - offset);
++      uint32_t num_dwords = num_units * 4;
++
++      tu_cs_emit_pkt7(cs, tu6_stage2opcode(xs->type), 3 + num_dwords);
++      tu_cs_emit(cs, CP_LOAD_STATE6_0_DST_OFF(offset) |
+                CP_LOAD_STATE6_0_STATE_TYPE(ST6_CONSTANTS) |
+                CP_LOAD_STATE6_0_STATE_SRC(SS6_DIRECT) |
+                CP_LOAD_STATE6_0_STATE_BLOCK(tu6_stage2shadersb(xs->type)) |
+-               CP_LOAD_STATE6_0_NUM_UNIT(DIV_ROUND_UP(phys_dev->usable_sets, 4)));
++               CP_LOAD_STATE6_0_NUM_UNIT(num_units));
+       tu_cs_emit(cs, CP_LOAD_STATE6_1_EXT_SRC_ADDR(0));
+       tu_cs_emit(cs, CP_LOAD_STATE6_2_EXT_SRC_ADDR_HI(0));
+ 
+-      for (unsigned i = 0; i < phys_dev->usable_sets; i++) {
++      for (unsigned i = 0; i < num_dwords; i++) {
+          unsigned dynamic_offset_start =
+-            program->dynamic_descriptor_offsets[i] / (FDL6_TEX_CONST_DWORDS * 4);
++            i < phys_dev->usable_sets
++               ? program->dynamic_descriptor_offsets[i] / (FDL6_TEX_CONST_DWORDS * 4)
++               : 0;
+          tu_cs_emit(cs, dynamic_offset_start);
+       }
+    }
+diff --git a/src/vulkan/runtime/vk_android.c b/src/vulkan/runtime/vk_android.c
+index 08ba58d8f146..9f4e15d6a207 100644
+--- a/src/vulkan/runtime/vk_android.c
++++ b/src/vulkan/runtime/vk_android.c
+@@ -34,6 +34,7 @@
+ #include "vk_log.h"
+ #include "vk_physical_device.h"
+ #include "vk_queue.h"
++#include "vk_semaphore.h"
+ #include "vk_util.h"
+ 
+ #include "c11/threads.h"
+@@ -599,7 +600,17 @@ vk_common_QueueSignalReleaseImageANDROID(VkQueue _queue,
+       /* see wsi_common_queue_present for the rationale */
+       .stageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+    };
+-   if (device->copy_sync_payloads != NULL) {
++   /* A wait that drop_unsignaled_binary_waits drops must not let the CPU-side
++    * payload copy signal the release fence right away: submit to the queue
++    * instead, so the fence still comes after the work queued before it.
++    */
++   bool drops_wait = false;
++   for (uint32_t i = 0; i < waitSemaphoreCount; i++) {
++      VK_FROM_HANDLE(vk_semaphore, semaphore, pWaitSemaphores[i]);
++      drops_wait |= vk_semaphore_wait_is_unsignaled(device, semaphore);
++   }
++
++   if (device->copy_sync_payloads != NULL && !drops_wait) {
+       result = vk_device_copy_semaphore_payloads(
+          device, waitSemaphoreCount, wait_infos, 1, &signal_info, 0, NULL);
+    } else {
+diff --git a/src/vulkan/runtime/vk_device.c b/src/vulkan/runtime/vk_device.c
+index 5f1bd5eaa07d..5d659ae83eee 100644
+--- a/src/vulkan/runtime/vk_device.c
++++ b/src/vulkan/runtime/vk_device.c
+@@ -816,6 +816,19 @@ vk_device_copy_semaphore_payloads(struct vk_device *device,
+          goto fail;
+    }
+ 
++   /* Count the waits on and signals of permanent payloads, see
++    * vk_device::drop_unsignaled_binary_waits.  Before the temporary payloads
++    * are reset, so that a wait on a temporary one is not counted.
++    */
++   for (uint32_t i = 0; i < wait_semaphore_count; i++) {
++      VK_FROM_HANDLE(vk_semaphore, semaphore, wait_semaphores[i].semaphore);
++      vk_semaphore_note_wait(semaphore);
++   }
++   for (uint32_t i = 0; i < signal_semaphore_count; i++) {
++      VK_FROM_HANDLE(vk_semaphore, semaphore, signal_semaphores[i].semaphore);
++      vk_semaphore_note_signal(semaphore);
++   }
++
+    /* Reset any temporary semaphores we waited on */
+    for (uint32_t i = 0; i < wait_semaphore_count; i++) {
+       VK_FROM_HANDLE(vk_semaphore, semaphore, wait_semaphores[i].semaphore);
+diff --git a/src/vulkan/runtime/vk_device.h b/src/vulkan/runtime/vk_device.h
+index 7cbbb029343a..44de991ae552 100644
+--- a/src/vulkan/runtime/vk_device.h
++++ b/src/vulkan/runtime/vk_device.h
+@@ -321,6 +321,23 @@ struct vk_device {
+    /* Link-time optimization disable */
+    bool disable_lto;
+ 
++   /** Drop queue waits on binary semaphores nothing will ever signal
++    *
++    * Waiting on a binary semaphore requires a signal operation on it to have
++    * been submitted already (VUID-vkQueueSubmit-pWaitSemaphores-03238).  Some
++    * applications wait twice on the semaphore they passed to one
++    * vkAcquireNextImageKHR.  The first wait consumes the acquire payload and
++    * the second one waits on the unsignaled permanent payload, which blocks
++    * forever with threaded submit and is rejected by the kernel otherwise.
++    * When this is set, a queue wait on a binary semaphore whose permanent
++    * payload has no submitted signal left that an earlier wait has not
++    * consumed is dropped instead.  Only semaphores whose payload never left
++    * the VkSemaphore are tracked, see vk_semaphore::binary_signals_pending.
++    * Like the temporary payloads, which a failed submit already consumes,
++    * the counts are not rolled back when a submit fails.
++    */
++   bool drop_unsignaled_binary_waits;
++
+    struct vk_device_memory_report *memory_reports;
+    uint32_t memory_report_count;
+ 
+diff --git a/src/vulkan/runtime/vk_queue.c b/src/vulkan/runtime/vk_queue.c
+index 244395d5e060..80e2dd571cda 100644
+--- a/src/vulkan/runtime/vk_queue.c
++++ b/src/vulkan/runtime/vk_queue.c
+@@ -250,6 +250,9 @@ vk_queue_submit_add_semaphore_wait(struct vk_queue *queue,
+ {
+    VK_FROM_HANDLE(vk_semaphore, semaphore, wait_info->semaphore);
+ 
++   if (vk_semaphore_drop_unsignaled_wait(queue->base.device, semaphore))
++      return;
++
+    /* From the Vulkan 1.2.194 spec:
+     *
+     *    "Applications can import a semaphore payload into an existing
+@@ -280,6 +283,7 @@ vk_queue_submit_add_semaphore_wait(struct vk_queue *queue,
+          submit->_has_binary_permanent_semaphore_wait = true;
+       }
+ 
++      vk_semaphore_note_wait(semaphore);
+       sync = &semaphore->permanent;
+    }
+ 
+@@ -304,6 +308,7 @@ vk_queue_submit_add_semaphore_signal(struct vk_queue *queue,
+ 
+    struct vk_sync *sync = vk_semaphore_get_active_sync(semaphore);
+    uint64_t signal_value = signal_info->value;
++   vk_semaphore_note_signal(semaphore);
+    if (semaphore->type == VK_SEMAPHORE_TYPE_TIMELINE) {
+       if (signal_value == 0) {
+          return vk_queue_set_lost(queue,
+diff --git a/src/vulkan/runtime/vk_semaphore.c b/src/vulkan/runtime/vk_semaphore.c
+index 534eaa76457c..341991db3016 100644
+--- a/src/vulkan/runtime/vk_semaphore.c
++++ b/src/vulkan/runtime/vk_semaphore.c
+@@ -38,6 +38,9 @@
+ #include "vk_physical_device.h"
+ #include "vk_util.h"
+ 
++#include "util/log.h"
++#include "util/u_atomic.h"
++
+ static VkExternalSemaphoreHandleTypeFlags
+ vk_sync_semaphore_import_types(const struct vk_sync_type *type,
+                                VkSemaphoreType semaphore_type)
+@@ -229,6 +232,34 @@ vk_semaphore_reset_temporary(struct vk_device *device,
+    semaphore->temporary = NULL;
+ }
+ 
++bool
++vk_semaphore_wait_is_unsignaled(const struct vk_device *device,
++                                const struct vk_semaphore *semaphore)
++{
++   return device->drop_unsignaled_binary_waits &&
++          semaphore->type == VK_SEMAPHORE_TYPE_BINARY &&
++          semaphore->temporary == NULL &&
++          !semaphore->binary_untracked &&
++          p_atomic_read(&semaphore->binary_signals_pending) == 0;
++}
++
++bool
++vk_semaphore_drop_unsignaled_wait(struct vk_device *device,
++                                  struct vk_semaphore *semaphore)
++{
++   if (!vk_semaphore_wait_is_unsignaled(device, semaphore))
++      return false;
++
++   static bool warned;
++   if (!p_atomic_xchg(&warned, true)) {
++      mesa_logw("Dropping waits on binary semaphores without a submitted "
++                "signal operation (VUID-vkQueueSubmit-pWaitSemaphores-03238), "
++                "first one: %p", (void *)semaphore);
++   }
++
++   return true;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ vk_common_DestroySemaphore(VkDevice _device,
+                            VkSemaphore _semaphore,
+@@ -490,6 +521,8 @@ vk_common_ImportSemaphoreWin32HandleKHR(VkDevice _device,
+    if (temporary) {
+       vk_semaphore_reset_temporary(device, semaphore);
+       semaphore->temporary = temporary;
++   } else {
++      semaphore->binary_untracked = true;
+    }
+ 
+    return VK_SUCCESS;
+@@ -514,6 +547,8 @@ vk_common_GetSemaphoreWin32HandleKHR(VkDevice _device,
+       result = vk_sync_export_win32_handle(device, sync, pHandle);
+       if (result != VK_SUCCESS)
+          return result;
++      if (sync == &semaphore->permanent)
++         semaphore->binary_untracked = true;
+       break;
+ 
+    default:
+@@ -620,6 +655,8 @@ vk_common_ImportSemaphoreFdKHR(VkDevice _device,
+    if (temporary) {
+       vk_semaphore_reset_temporary(device, semaphore);
+       semaphore->temporary = temporary;
++   } else {
++      semaphore->binary_untracked = true;
+    }
+ 
+    return VK_SUCCESS;
+@@ -643,6 +680,8 @@ vk_common_GetSemaphoreFdKHR(VkDevice _device,
+       result = vk_sync_export_opaque_fd(device, sync, pFd);
+       if (result != VK_SUCCESS)
+          return result;
++      if (sync == &semaphore->permanent)
++         semaphore->binary_untracked = true;
+       break;
+ 
+    case VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT:
+@@ -701,6 +740,7 @@ vk_common_GetSemaphoreFdKHR(VkDevice _device,
+          result = vk_sync_reset(device, sync);
+          if (unlikely(result != VK_SUCCESS))
+             return result;
++         vk_semaphore_note_wait(semaphore);
+       }
+       break;
+ 
+diff --git a/src/vulkan/runtime/vk_semaphore.h b/src/vulkan/runtime/vk_semaphore.h
+index 141f39a3f4d2..6ce12b1c76b0 100644
+--- a/src/vulkan/runtime/vk_semaphore.h
++++ b/src/vulkan/runtime/vk_semaphore.h
+@@ -26,6 +26,8 @@
+ #include "vk_object.h"
+ #include "vk_sync.h"
+ 
++#include "util/u_atomic.h"
++
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -49,6 +51,22 @@ struct vk_semaphore {
+     */
+    struct vk_sync *temporary;
+ 
++   /** Binary semaphores only: number of signal operations on the permanent
++    * payload that have been submitted and not yet consumed by a wait or a
++    * SYNC_FD export.  More than one can be outstanding when a later signal
++    * waits on a timeline that the consuming wait's batch signals.  Updated
++    * atomically: such a signal and wait can come from different threads
++    * without any host ordering between them.  Only meaningful while
++    * binary_untracked is false.  See vk_device::drop_unsignaled_binary_waits.
++    */
++   uint32_t binary_signals_pending;
++
++   /** Binary semaphores only: the permanent payload has been imported or
++    * exported as a shareable handle, so other semaphores or processes can
++    * signal it and binary_signals_pending says nothing.
++    */
++   bool binary_untracked;
++
+    /** Permanent semaphore state.
+     *
+     * Every semaphore has some form of permanent state.
+@@ -70,6 +88,49 @@ vk_semaphore_get_active_sync(struct vk_semaphore *semaphore)
+    return semaphore->temporary ? semaphore->temporary : &semaphore->permanent;
+ }
+ 
++/* Whether a wait on this semaphore has no signal operation to pair with and
++ * vk_device::drop_unsignaled_binary_waits asks for it to be dropped.  Call it
++ * before the wait consumes the temporary payload.
++ */
++bool vk_semaphore_wait_is_unsignaled(const struct vk_device *device,
++                                     const struct vk_semaphore *semaphore);
++
++/* vk_semaphore_wait_is_unsignaled(), and warn once per process when it is
++ * true.  A queue wait for which this returns true is dropped.
++ */
++bool vk_semaphore_drop_unsignaled_wait(struct vk_device *device,
++                                       struct vk_semaphore *semaphore);
++
++/* Record a queue wait on, or a signal of, the active payload of a binary
++ * semaphore.  Only waits on and signals of the permanent payload are
++ * counted.
++ */
++static inline void
++vk_semaphore_note_wait(struct vk_semaphore *semaphore)
++{
++   if (semaphore->type != VK_SEMAPHORE_TYPE_BINARY ||
++       semaphore->temporary != NULL)
++      return;
++
++   /* Saturating decrement */
++   uint32_t n = p_atomic_read(&semaphore->binary_signals_pending);
++   while (n > 0) {
++      uint32_t prev = p_atomic_cmpxchg(&semaphore->binary_signals_pending,
++                                       n, n - 1);
++      if (prev == n)
++         break;
++      n = prev;
++   }
++}
++
++static inline void
++vk_semaphore_note_signal(struct vk_semaphore *semaphore)
++{
++   if (semaphore->type == VK_SEMAPHORE_TYPE_BINARY &&
++       semaphore->temporary == NULL)
++      p_atomic_inc(&semaphore->binary_signals_pending);
++}
++
+ #ifdef __cplusplus
+ }
+ #endif

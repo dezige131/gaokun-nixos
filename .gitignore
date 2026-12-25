@@ -1,0 +1,12 @@
+# Never commit personal tokens, build outputs, caches, or backup files
+token.txt
+result
+result-*
+*.img
+*.img.zst
+*.sha256
+out/
+__pycache__/
+*.pyc
+*.bak
+*.bak.*

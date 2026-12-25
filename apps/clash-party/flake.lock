@@ -1,0 +1,40 @@
+{
+  "nodes": {
+    "clash-party-aur": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797757085,
+        "narHash": "sha256-6/MEzdA98/XlvvfSpyXEqr4WAE2Gt+DSNfd3GyQJpSQ=",
+        "type": "tarball",
+        "url": "https://aur.archlinux.org/cgit/aur.git/snapshot/mihomo-party-bin.tar.gz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://aur.archlinux.org/cgit/aur.git/snapshot/mihomo-party-bin.tar.gz"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "narHash": "sha256-vaHcLEvJYSWZxA8JACbMyoInlrige/XJbC8mJBsitds=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "clash-party-aur": "clash-party-aur",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
