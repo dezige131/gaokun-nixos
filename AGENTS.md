@@ -22,6 +22,7 @@
 
 ## 2. 避免无关改动触发内核重编
 - 所有内核推导（如 `pkgs/kernel/default.nix`、`addons/denial-droidloom/pkgs/kernel-binder.nix`）引用仓库内配置文件或补丁时，必须通过 `writeText` + `builtins.readFile` 按单文件内容隔离哈希，禁止将整个 `${self}` store 路径直接带入内核构建命令。
+- 注意：`writeText` 返回的是 derivation（`builtins.isPath` 为 `false`），传给 `linuxKernel.manualConfig` 的 `configfile` 时，**必须**同步在纯 Nix 中解析 `configText` 并显式传入 `config` 属性集，否则 `manualConfig` 会将 `isModular` 误判为 `false`、跳过 `modules` 输出构建。
 
 ## 3. NixOS 桌面与特权服务适配要点
 - **Wayland / 中文输入法**：GUI 应用（Electron / Flutter / GTK / Qt）应默认适配 Wayland 与 `fcitx5` 输入法（如 Electron 传递 `--ozone-platform-hint=auto --enable-wayland-ime --wayland-text-input-version=3`）。
