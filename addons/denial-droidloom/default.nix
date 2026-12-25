@@ -180,6 +180,24 @@ in
         transform=DSI-1,270
         scale=DSI-1,2.0
       '';
+      # Denial applies a 1.25x handheld shell UI scale to DSI-* panels when
+      # scale > 1.0, shrinking gaokun3's 12.35" desktop top bar so the right-side
+      # battery pill collides with the centered workspace indicator. Pin DSI-1's
+      # default shell scale to 1.0 (100%) via Denial's XDG system defaults layer;
+      # mode = "0644" is required because deniald opens settings.json with
+      # O_NOFOLLOW and rejects NixOS's default /etc symlinks.
+      environment.etc."xdg/denial/settings.json" = {
+        mode = "0644";
+        text = lib.mkDefault ''
+          {
+            "appearance": {
+              "shellScales": {
+                "DSI-1": 1.0
+              }
+            }
+          }
+        '';
+      };
 
       systemd.user.services.denial-polkit-agent = {
         enable = cfgDenial.polkitAgent.enable;
