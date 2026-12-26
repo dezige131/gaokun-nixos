@@ -235,10 +235,28 @@ in
             source = lib.mkDefault "${braunPkg}/share/braun/calibrations/hi846.toml";
           };
 
-      # Ensure Denial's default local wallpaper folder exists out of the box
+      # Ensure Denial's default local wallpaper and user applications folders exist out of the box
       systemd.user.tmpfiles.rules = [
         "d %h/Pictures/Wallpapers 0755 - - -"
+        "d %h/.local/share/applications 0755 - - -"
       ];
+
+      # On NixOS, /run/current-system is a symlink into an immutable /nix/store
+      # directory, so Denial's inotify watch on /run/current-system/sw/share/applications
+      # stays bound to the previous generation's inode across `nixos-rebuild switch`.
+      # Triggering a transient .desktop event in the watched user applications dir
+      # after activation prompts Denial's launcher to rescan all XDG_DATA_DIRS live.
+      system.userActivationScripts.denialLauncherRescan = {
+        deps = [ "tmpfiles" ];
+        text = ''
+          if [ -S "''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/denial/control.sock" ]; then
+            appdir="''${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+            mkdir -p "$appdir"
+            marker="$appdir/.denial-nixos-rescan.desktop"
+            touch "$marker" && rm -f "$marker"
+          fi
+        '';
+      };
 
       environment.etc."systemd/system-sleep/denial-suspend-mode".source =
         "${denialPkg}/lib/systemd/system-sleep/denial-suspend-mode";
