@@ -142,7 +142,7 @@ sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
 2. **切换进入 Denial 桌面**（若启用了 Denial）：
    - 注销或重启后，在 SDDM 登录界面左下角会话菜单中选择 **Denial** 即可进入（KDE Plasma 6 仍保留，可随时切回）。
    - 模块已自动写入适配 Gaokun3 的默认配置：
-     - `/etc/denial/session.conf`：`export DENIAL_PLANES=off`（规避高通 `msm_dpu` 主图层 `zpos=255` 遮挡桌面 overlay 图层的问题，保持 120Hz Vulkan Impeller 合成）；
+     - `/etc/denial/session.conf`：`export DENIAL_PLANES=off` 与 `export DENIAL_NO_HARDWARE_CURSOR=1`（规避高通 `msm_dpu` 主图层 `zpos=255` 遮挡桌面 overlay 与硬件光标图层 `zpos=0` 的问题，保持 120Hz Vulkan Impeller 合成与鼠标光标正常显示）；
      - `/etc/denial/outputs.conf`：默认 `2.0` 倍 HiDPI 缩放（不叠加固定旋转偏移，避免与传感器自动旋转冲突）；
      - `/etc/xdg/denial/settings.json`：默认 `DSI-1` 界面缩放 `1.0`（100%）并开启自动旋转（由 `iio-sensor-proxy` 自动匹配横/竖屏方向）。
 

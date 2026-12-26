@@ -171,15 +171,18 @@ in
       environment.etc."geoclue/conf.d/90-denial.conf".source =
         "${denialPkg}/etc/geoclue/conf.d/90-denial.conf";
       # On Qualcomm msm_dpu (SC8280XP), SDDM's kwin_wayland leaves the primary
-      # DRM plane at zpos=255 while overlay planes stay at zpos=0. Denial's
-      # hardware underlay promotion places the opaque XR30 wallpaper on the
-      # primary plane (stage 2) above the transparent AR24 desktop shell overlay
-      # (stage 1), hiding the entire desktop behind the wallpaper. Disabling
-      # hardware plane promotion keeps full 120Hz Vulkan Impeller composition
-      # on the primary plane.
+      # DRM plane at zpos=255 (normalized-zpos=1) while overlay and cursor
+      # planes stay at zpos=0 (normalized-zpos=0), and Denial does not reprogram
+      # plane zpos. As a result, hardware overlay/underlay promotion hides the
+      # desktop shell behind the wallpaper, and the hardware cursor plane
+      # (plane-6) renders invisibly behind the opaque primary framebuffer.
+      # Disabling hardware plane promotion and the hardware cursor plane keeps
+      # both the desktop shell and mouse cursor composited cleanly onto the
+      # primary 120Hz Vulkan Impeller plane.
       environment.etc."denial/session.conf".text = lib.mkDefault ''
-        # Gaokun3 (SC8280XP / msm_dpu): avoid primary zpos=255 covering overlay zpos=0
+        # Gaokun3 (SC8280XP / msm_dpu): avoid primary zpos=255 covering overlay & cursor zpos=0
         export DENIAL_PLANES=off
+        export DENIAL_NO_HARDWARE_CURSOR=1
       '';
       environment.etc."denial/outputs.conf".text = lib.mkDefault ''
         # Huawei MateBook E Go (gaokun3) 12.35" 1600x2560 portrait panel:
