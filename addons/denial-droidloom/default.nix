@@ -174,18 +174,24 @@ in
       '';
       environment.etc."denial/outputs.conf".text = lib.mkDefault ''
         # Huawei MateBook E Go (gaokun3) 12.35" 1600x2560 portrait panel:
-        # default landscape (270° CCW = 90° CW, matching KWin Rotated270 / fbcon=rotate:1)
-        # and 2.0x HiDPI scaling (1280x800 logical, crisp integer scaling for touch).
+        # 2.0x HiDPI scaling (1280x800 logical, crisp integer scaling for touch).
+        # Do NOT set transform=DSI-1,270 here: Denial composes outputs.conf's
+        # transform as a permanent baseline ON TOP of iio-sensor-proxy's
+        # sensor_rotation, while ACCEL_MOUNT_MATRIX already aligns the sensor
+        # to the native portrait panel (matching systemd 60-sensor.hwdb and
+        # KWin, reporting right-up -> Rotate270 in normal landscape). Setting
+        # transform=270 here would add an extra +90° CW to every orientation.
         primary=DSI-1
-        transform=DSI-1,270
         scale=DSI-1,2.0
       '';
       # Denial applies a 1.25x handheld shell UI scale to DSI-* panels when
       # scale > 1.0, shrinking gaokun3's 12.35" desktop top bar so the right-side
       # battery pill collides with the centered workspace indicator. Pin DSI-1's
-      # default shell scale to 1.0 (100%) via Denial's XDG system defaults layer;
-      # mode = "0644" is required because deniald opens settings.json with
-      # O_NOFOLLOW and rejects NixOS's default /etc symlinks.
+      # default shell scale to 1.0 (100%) and unlock automatic orientation by
+      # default (so Denial starts upright in landscape via iio-sensor-proxy and
+      # rotates accurately in all four directions) via Denial's XDG system
+      # defaults layer; mode = "0644" is required because deniald opens
+      # settings.json with O_NOFOLLOW and rejects NixOS's default /etc symlinks.
       environment.etc."xdg/denial/settings.json" = {
         mode = "0644";
         text = lib.mkDefault ''
@@ -194,6 +200,9 @@ in
               "shellScales": {
                 "DSI-1": 1.0
               }
+            },
+            "rotationLock": {
+              "enabled": false
             }
           }
         '';
