@@ -144,7 +144,7 @@ dst_dir = pathlib.Path(sys.argv[2])
 def parse_floats(blob: str) -> list[float]:
     return [float(x) for x in re.findall(r'[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?', blob)]
 
-def convert(sensor: str, lsc_cts: list[float]):
+def convert(sensor: str, lsc_cts: list[float], rotation: int | None = None):
     src = src_dir / f"{sensor}.yaml"
     if not src.exists():
         return
@@ -198,8 +198,10 @@ def convert(sensor: str, lsc_cts: list[float]):
         f"# Auto-generated from libcamera-gaokun {sensor}.yaml for Huawei MateBook E Go (gaokun3).",
         'role = "main"',
         "zoom = 1.0",
-        "",
     ]
+    if rotation is not None:
+        lines.append(f"rotation = {rotation}")
+    lines.append("")
     for ct, rg, bg in locus:
         lines.extend([
             "[[locus]]",
@@ -229,7 +231,9 @@ def convert(sensor: str, lsc_cts: list[float]):
 
     (dst_dir / f"{sensor}.toml").write_text("\n".join(lines), encoding="utf-8")
 
-convert("ov13b10", [2850.0, 4050.0, 6500.0])
+# ov13b10 reports camera_sensor_rotation=180 in DT, which leaves the rear camera
+# upside-down in Denial Camera on MateBook E Go; override rotation=0 to turn it 180 deg.
+convert("ov13b10", [2850.0, 4050.0, 6500.0], rotation=0)
 convert("hi846", [2600.0, 3950.0, 5600.0])
 PY
     ''}
