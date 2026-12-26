@@ -18,6 +18,7 @@ LOCAL_NIX="$TARGET_FLAKE/hosts/gaokun3/local-install.nix"
 
 ENABLE_DENIAL=1
 ENABLE_DENIAL_PLUGINS=1
+ENABLE_DENIAL_APPS=1
 ENABLE_DROIDLOOM=1
 ENABLE_GAPPS=0
 ENABLE_DROIDLOOM_GUI=1
@@ -39,6 +40,7 @@ usage() {
   --droidloom-only      仅启用 Droidloom（保留 KDE Plasma 6，不装 Denial）
   --with-plugins        安装 Denial 插件管理器 (denial-plugin-manager，默认已开启)
   --no-plugins          不安装 Denial 插件管理器 (denial-plugin-manager)
+  --no-apps             不安装 Denial 原生应用套件 (Files / Gallery / Camera + braun，默认已开启)
   --with-gapps          为 Droidloom 包含 Google Play 服务（需在首次启动 Android 前开启）
   --no-gui              不安装 Droidloom 图形管理窗口 (droidloom-gui)
   --no-binder-kernel    暂不重编 Rust Binder 内核（复用当前内核；仅适合先装包测试 Denial）
@@ -75,6 +77,9 @@ while [ $# -gt 0 ]; do
       ;;
     --no-plugins)
       ENABLE_DENIAL_PLUGINS=0
+      ;;
+    --no-apps)
+      ENABLE_DENIAL_APPS=0
       ;;
     --with-gapps)
       ENABLE_GAPPS=1
@@ -207,6 +212,11 @@ run_root tee "$ENABLE_NIX" >/dev/null <<EOF
   gaokun3.denial = {
     enable = $(bool_nix "$ENABLE_DENIAL");
     plugins.enable = $(bool_nix "$ENABLE_DENIAL_PLUGINS");
+    apps = {
+      files.enable = $(bool_nix "$ENABLE_DENIAL_APPS");
+      gallery.enable = $(bool_nix "$ENABLE_DENIAL_APPS");
+      camera.enable = $(bool_nix "$ENABLE_DENIAL_APPS");
+    };
   };
 
   gaokun3.droidloom = {
@@ -277,7 +287,7 @@ fi
 echo ""
 echo "当前已写入配置摘要:"
 echo "  - Flake 原生追更:              已接入 /etc/nixos/flake.nix (nix flake update 自动追更)"
-echo "  - Denial Wayland 合成器:       $(bool_nix "$ENABLE_DENIAL") (插件管理器: $(bool_nix "$ENABLE_DENIAL_PLUGINS"))"
+echo "  - Denial Wayland 合成器:       $(bool_nix "$ENABLE_DENIAL") (插件管理器: $(bool_nix "$ENABLE_DENIAL_PLUGINS"), 原生应用 Files/Gallery/Camera: $(bool_nix "$ENABLE_DENIAL_APPS"))"
 echo "  - Droidloom Android 运行时:    $(bool_nix "$ENABLE_DROIDLOOM") (GApps: $(bool_nix "$ENABLE_GAPPS"), GUI: $(bool_nix "$ENABLE_DROIDLOOM_GUI"))"
 echo "  - Linux 7.4 Rust Binder 内核:  $(bool_nix "$ENABLE_BINDER_KERNEL")"
 echo "  - gaokun3-dev/mesa Turnip:     $(bool_nix "$ENABLE_GAOKUN3_MESA")"

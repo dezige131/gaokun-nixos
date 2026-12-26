@@ -8,6 +8,7 @@
 # `nix flake update` like any normal NixOS flake!
 {
   denial-aarch64-db,
+  denial-phone-aarch64-db,
   droidloom-aarch64-db,
 }:
 {
@@ -26,6 +27,21 @@ let
   denialPkg = pkgs.callPackage ./pkgs/denial.nix {
     denialDb = denial-aarch64-db;
     withPluginManager = cfgDenial.plugins.enable;
+  };
+
+  hasDenialApps =
+    cfgDenial.apps.files.enable || cfgDenial.apps.gallery.enable || cfgDenial.apps.camera.enable;
+
+  denialAppsPkg = pkgs.callPackage ./pkgs/denial-apps.nix {
+    denialPhoneDb = denial-phone-aarch64-db;
+    withFiles = cfgDenial.apps.files.enable;
+    withGallery = cfgDenial.apps.gallery.enable;
+    withCamera = cfgDenial.apps.camera.enable;
+  };
+
+  braunPkg = pkgs.callPackage ./pkgs/braun.nix {
+    denialPhoneDb = denial-phone-aarch64-db;
+    libcamera-gaokun = pkgs.libcamera-gaokun or null;
   };
 
   droidloomPkg = pkgs.callPackage ./pkgs/droidloom.nix {
@@ -70,6 +86,28 @@ in
           can install, develop, and hot-swap Denial desktop shell plugins out of
           the box.
         '';
+      };
+
+      apps = {
+        files.enable = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Install Denial's native GPUI file manager (`denial-app-files`).";
+        };
+        gallery.enable = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = "Install Denial's native GPUI photo & video gallery (`denial-app-gallery`).";
+        };
+        camera.enable = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            Install Denial's native GPUI camera app (`denial-app-camera`) and
+            the Qualcomm `qcom-camss` camera service (`braun`) with Gaokun3
+            sensor profiles (`ov13b10` + `hi846`).
+          '';
+        };
       };
 
       polkitAgent = {
@@ -139,10 +177,13 @@ in
     # 1. Denial Wayland Compositor (coexists cleanly with KDE Plasma 6 in SDDM)
     # -------------------------------------------------------------------------
     (lib.mkIf cfgDenial.enable {
-      environment.systemPackages = [
-        denialPkg
-        pkgs.zenity
-      ];
+      environment.systemPackages =
+        [
+          denialPkg
+          pkgs.zenity
+        ]
+        ++ lib.optional hasDenialApps denialAppsPkg
+        ++ lib.optional cfgDenial.apps.camera.enable braunPkg;
 
       fonts.packages = [
         pkgs.source-han-sans
@@ -158,8 +199,41 @@ in
       programs.dconf.enable = lib.mkDefault true;
       programs.xwayland.enable = lib.mkDefault true;
 
-      services.dbus.packages = [ denialPkg ];
-      systemd.packages = [ denialPkg ];
+      services.dbus.packages =
+        [ denialPkg ] ++ lib.optional cfgDenial.apps.camera.enable braunPkg;
+      systemd.packages =
+        [ denialPkg ] ++ lib.optional cfgDenial.apps.camera.enable braunPkg;
+
+      users.groups = lib.mkIf cfgDenial.apps.camera.enable {
+        braun = { };
+      };
+      users.users = lib.mkIf cfgDenial.apps.camera.enable {
+        braun = {
+          isSystemUser = true;
+          group = "braun";
+          description = "Braun camera service";
+          extraGroups = [
+            "video"
+            "render"
+          ];
+        };
+      };
+
+      # Ensure braun finds sensor profiles at its compiled-in /usr/share/braun/sensors path
+      # (and install Gaokun3 factory colour + 17x13 LSC calibrations under /etc/braun).
+      systemd.tmpfiles.rules = lib.mkIf cfgDenial.apps.camera.enable [
+        "L+ /usr/share/braun/sensors - - - - ${braunPkg}/share/braun/sensors"
+      ];
+      environment.etc."braun/ov13b10.toml" =
+        lib.mkIf (cfgDenial.apps.camera.enable && (pkgs.libcamera-gaokun or null) != null)
+          {
+            source = lib.mkDefault "${braunPkg}/share/braun/calibrations/ov13b10.toml";
+          };
+      environment.etc."braun/hi846.toml" =
+        lib.mkIf (cfgDenial.apps.camera.enable && (pkgs.libcamera-gaokun or null) != null)
+          {
+            source = lib.mkDefault "${braunPkg}/share/braun/calibrations/hi846.toml";
+          };
 
       # Ensure Denial's default local wallpaper folder exists out of the box
       systemd.user.tmpfiles.rules = [

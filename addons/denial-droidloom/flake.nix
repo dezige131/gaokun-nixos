@@ -11,6 +11,11 @@
       flake = false;
     };
 
+    denial-phone-aarch64-db = {
+      url = "tarball+https://packages.denialwm.org/phone/aarch64/denial-phone.db.tar.zst";
+      flake = false;
+    };
+
     droidloom-aarch64-db = {
       url = "tarball+https://denialwm.github.io/droidloom/aarch64/droidloom.db.tar.gz";
       flake = false;
@@ -21,12 +26,13 @@
     {
       self,
       denial-aarch64-db,
+      denial-phone-aarch64-db,
       droidloom-aarch64-db,
     }:
     {
       nixosModules = {
         default = import ./default.nix {
-          inherit denial-aarch64-db droidloom-aarch64-db;
+          inherit denial-aarch64-db denial-phone-aarch64-db droidloom-aarch64-db;
         };
         denial-droidloom = self.nixosModules.default;
       };
