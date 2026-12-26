@@ -46,7 +46,7 @@ bash install-to-system.sh [选项...]
   ```bash
   GAOKUN3_FLAKE_DIR=/path/to/your/nixos-config bash install-to-system.sh [选项...]
   ```
-- **不带任何参数的默认行为**：同时启用 **Denial + Droidloom（含 `droidloom-gui`）+ Linux 7.4 Rust Binder 内核**；默认不安装 Denial 插件管理器、不包含 Google Play 服务、不启用 `gaokun3-dev/mesa`。
+- **不带任何参数的默认行为**：同时启用 **Denial（含插件管理器 `denial-plugin-manager`）+ Droidloom（含 `droidloom-gui`）+ Linux 7.4 Rust Binder 内核**；默认不包含 Google Play 服务、不启用 `gaokun3-dev/mesa`。
 
 ### 全部命令行选项一览
 
@@ -55,7 +55,8 @@ bash install-to-system.sh [选项...]
 | *（无选项）* | 启用 Denial + Droidloom (+ GUI) + Linux 7.4 Rust Binder 内核 | 默认 |
 | `--denial-only` | **仅安装 Denial 桌面**，关闭 Droidloom 与 Binder 内核；自动复用当前已运行内核，约 1~2 分钟即可完成 | 关闭 |
 | `--droidloom-only` | **仅安装 Droidloom（含 Rust Binder 内核）**，不安装 Denial，继续使用 KDE Plasma 6 | 关闭 |
-| `--with-plugins` | 额外安装 Denial 插件管理器（`denial-plugin-manager`） | 关闭 |
+| `--with-plugins` | 安装 Denial 插件管理器（`denial-plugin-manager`，默认已开启） | 默认开启 |
+| `--no-plugins` | 不安装 Denial 插件管理器（`denial-plugin-manager`） | 关闭 |
 | `--with-gapps` | 为 Droidloom 包含 Google Play 服务与 Play 商店（⚠️ **必须在首次启动 Android 前启用**） | 关闭 |
 | `--no-gui` | 不安装 Droidloom 图形管理窗口（`droidloom-gui`），仅保留命令行 `droidloomctl` | 默认安装 GUI |
 | `--no-binder-kernel` | 暂不切换/编译 Rust Binder 内核，强制复用当前内核（仅适合先装包测试；未切入 Binder 内核前 Droidloom 无法启动容器） | 默认启用 Binder 内核 |
@@ -114,7 +115,7 @@ sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
 | 选项路径 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `gaokun3.denial.enable` | `bool` | `false` | 启用 Denial Wayland 合成器与桌面会话 |
-| `gaokun3.denial.plugins.enable` | `bool` | `false` | 安装 `denial-plugin-manager` |
+| `gaokun3.denial.plugins.enable` | `bool` | `true` | 安装 `denial-plugin-manager`（含插件编译套件与配套 Dart SDK，默认随 Denial 开启） |
 | `gaokun3.denial.polkitAgent.enable` | `bool` | `true` | 在 Denial 会话中自动启动内置 Polkit 认证代理 |
 | `gaokun3.denial.ddc.enable` | `bool` | `true` | 为外接显示器启用 I2C DDC/CI 亮度控制权限 |
 | `gaokun3.droidloom.enable` | `bool` | `false` | 启用 Droidloom 运行时、系统服务与必要内核模块 |
@@ -142,7 +143,8 @@ sudo nixos-rebuild switch --flake /etc/nixos#gaokun3
    - 注销或重启后，在 SDDM 登录界面左下角会话菜单中选择 **Denial** 即可进入（KDE Plasma 6 仍保留，可随时切回）。
    - 模块已自动写入适配 Gaokun3 的默认配置：
      - `/etc/denial/session.conf`：`export DENIAL_PLANES=off`（规避高通 `msm_dpu` 主图层 `zpos=255` 遮挡桌面 overlay 图层的问题，保持 120Hz Vulkan Impeller 合成）；
-     - `/etc/denial/outputs.conf`：默认横屏（`transform=DSI-1,270`）+ `2.0` 倍 HiDPI 缩放（如需自定义缩放或方向，可在个人配置中覆盖该文件）。
+     - `/etc/denial/outputs.conf`：默认 `2.0` 倍 HiDPI 缩放（不叠加固定旋转偏移，避免与传感器自动旋转冲突）；
+     - `/etc/xdg/denial/settings.json`：默认 `DSI-1` 界面缩放 `1.0`（100%）并开启自动旋转（由 `iio-sensor-proxy` 自动匹配横/竖屏方向）。
 
 3. **启动并检查 Droidloom**（请在 Wayland 桌面终端中以**普通用户**执行，**不要加 `sudo`**）：
    ```bash

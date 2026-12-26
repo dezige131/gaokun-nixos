@@ -61,7 +61,16 @@ in
     denial = {
       enable = lib.mkEnableOption "Denial Wayland compositor & Flutter/GPUI desktop shell (aarch64)";
 
-      plugins.enable = lib.mkEnableOption "Denial Plugin Manager (denial-plugin-manager)";
+      plugins.enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Install Denial Plugin Manager (`denial-plugins`, build kit, and
+          matching Dart SDK) so Settings' Plugins page and `denial-plugins` CLI
+          can install, develop, and hot-swap Denial desktop shell plugins out of
+          the box.
+        '';
+      };
 
       polkitAgent = {
         enable = lib.mkOption {

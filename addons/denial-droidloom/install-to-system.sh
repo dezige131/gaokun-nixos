@@ -17,7 +17,7 @@ ENABLE_NIX="$TARGET_FLAKE/hosts/gaokun3/denial-droidloom-enable.nix"
 LOCAL_NIX="$TARGET_FLAKE/hosts/gaokun3/local-install.nix"
 
 ENABLE_DENIAL=1
-ENABLE_DENIAL_PLUGINS=0
+ENABLE_DENIAL_PLUGINS=1
 ENABLE_DROIDLOOM=1
 ENABLE_GAPPS=0
 ENABLE_DROIDLOOM_GUI=1
@@ -37,7 +37,8 @@ usage() {
 选项:
   --denial-only         仅启用 Denial 桌面合成器（复用当前预编译内核，免内核编译，约 1~2 分钟）
   --droidloom-only      仅启用 Droidloom（保留 KDE Plasma 6，不装 Denial）
-  --with-plugins        同时安装 Denial 插件管理器 (denial-plugin-manager)
+  --with-plugins        安装 Denial 插件管理器 (denial-plugin-manager，默认已开启)
+  --no-plugins          不安装 Denial 插件管理器 (denial-plugin-manager)
   --with-gapps          为 Droidloom 包含 Google Play 服务（需在首次启动 Android 前开启）
   --no-gui              不安装 Droidloom 图形管理窗口 (droidloom-gui)
   --no-binder-kernel    暂不重编 Rust Binder 内核（复用当前内核；仅适合先装包测试 Denial）
@@ -71,6 +72,9 @@ while [ $# -gt 0 ]; do
       ;;
     --with-plugins)
       ENABLE_DENIAL_PLUGINS=1
+      ;;
+    --no-plugins)
+      ENABLE_DENIAL_PLUGINS=0
       ;;
     --with-gapps)
       ENABLE_GAPPS=1
