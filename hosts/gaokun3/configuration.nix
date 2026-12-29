@@ -20,6 +20,106 @@ let
       )
     else
       null;
+
+  # Curated /usr/share/fonts directory for Linux ARM64 Flutter (< 3.50) apps
+  # (e.g. PiliPlus on flutter347, LocalSend on flutter341) whose prebuilt
+  # libflutter_linux_gtk.so lacks fontconfig (flutter/flutter#180235) and falls
+  # back to SkFontMgr_New_Custom_Directory("/usr/share/fonts/").
+  #
+  # Because SkFontMgr_Custom::onMatchFamilyStyleCharacter() unconditionally
+  # returns nullptr, apps that leave fontFamily unset (such as PiliPlus) can
+  # ONLY resolve fonts whose family name matches Flutter's hardcoded Linux
+  # default list: Ubuntu, Adwaita Sans, Cantarell, DejaVu Sans, Liberation Sans,
+  # Arial. We keep this directory strictly separate from fontconfig (/etc/fonts),
+  # exclude CFF2 variable fonts, and alias:
+  #   - Cantarell & Arial (shared-table .ttc) -> static Noto Sans CJK SC
+  #     (placed before DejaVu Sans so both Material blackHelsinki and bare
+  #     TextStyle(fontFamily: null) widgets like AlertDialog/SnackBar render CJK)
+  #   - Liberation Sans (after Cantarell & DejaVu Sans) -> Noto Color Emoji
+  flutterArm64Fonts =
+    pkgs.runCommand "gaokun3-flutter-arm64-fonts"
+      {
+        nativeBuildInputs = [ pkgs.python3 ];
+      }
+      ''
+        mkdir -p "$out"
+
+        # Symlink static fonts (skip CFF2 VF fonts and huge dead-script sets
+        # so Flutter startup scanning stays fast and deterministic).
+        for src in \
+          "${pkgs.dejavu_fonts}/share/fonts/truetype"/DejaVuSans*.ttf \
+          "${pkgs.dejavu_fonts}/share/fonts/truetype"/DejaVuSerif*.ttf \
+          "${pkgs.jetbrains-mono}/share/fonts/truetype"/JetBrainsMono-*.ttf \
+          "${pkgs.noto-fonts}/share/fonts/noto"/NotoSans.ttf \
+          "${pkgs.noto-fonts}/share/fonts/noto"/NotoSans-Italic.ttf \
+          "${pkgs.noto-fonts}/share/fonts/noto"/NotoSerif.ttf \
+          "${pkgs.noto-fonts}/share/fonts/noto"/NotoSerif-Italic.ttf \
+          "${pkgs.noto-fonts-cjk-sans-static}/share/fonts/opentype/noto-cjk"/NotoSansCJK-*.ttc \
+          "${pkgs.noto-fonts-cjk-serif-static}/share/fonts/opentype/noto-cjk"/NotoSerifCJK-*.ttc \
+          "${pkgs.noto-fonts-color-emoji}/share/fonts/noto"/NotoColorEmoji.ttf; do
+          [ -e "$src" ] && ln -sf "$src" "$out/"
+        done
+
+        PYTHONPATH="${pkgs.python3Packages.fonttools}/${pkgs.python3.sitePackages}" \
+          python3 - "${pkgs.noto-fonts-cjk-sans-static}/share/fonts" "${pkgs.noto-fonts-color-emoji}/share/fonts" "$out" <<'PYEOF'
+        import glob
+        import os
+        import sys
+        from fontTools.ttLib import TTCollection, TTFont
+
+        cjk_root, emoji_root, out_dir = sys.argv[1:4]
+
+        def set_family(font, family, style):
+            name_table = font["name"]
+            keep_ids = {0, 3, 5, 7, 8, 9, 10, 11, 12, 13, 14}
+            name_table.names = [r for r in name_table.names if r.nameID in keep_ids]
+            full_name = f"{family} {style}" if style != "Regular" else family
+            ps_name = "-".join(["".join(family.split()), style])
+            for plat, enc, lang in ((3, 1, 0x0409), (1, 0, 0)):
+                name_table.setName(family, 1, plat, enc, lang)
+                name_table.setName(style, 2, plat, enc, lang)
+                name_table.setName(full_name, 4, plat, enc, lang)
+                name_table.setName(ps_name, 6, plat, enc, lang)
+                name_table.setName(family, 16, plat, enc, lang)
+                name_table.setName(style, 17, plat, enc, lang)
+
+        def find_sc_index(ttc_path):
+            ttc = TTCollection(ttc_path, lazy=True)
+            try:
+                for idx, font in enumerate(ttc.fonts):
+                    nt = font["name"]
+                    names = {nt.getDebugName(1), nt.getDebugName(16)}
+                    if any(n and "Noto Sans CJK SC" in n for n in names):
+                        return idx
+            finally:
+                for font in ttc.fonts:
+                    font.close()
+            return 2
+
+        for style in ("Regular", "Medium", "Bold"):
+            matches = glob.glob(os.path.join(cjk_root, "**", f"NotoSansCJK-{style}.ttc"), recursive=True)
+            if not matches:
+                raise RuntimeError(f"NotoSansCJK-{style}.ttc not found under {cjk_root}")
+            src = matches[0]
+            sc_idx = find_sc_index(src)
+            ttc = TTCollection()
+            for alias in ("Cantarell", "Arial"):
+                f = TTFont(src, fontNumber=sc_idx, lazy=True)
+                set_family(f, alias, style)
+                ttc.fonts.append(f)
+            ttc.save(os.path.join(out_dir, f"FlutterFallback-CJK-{style}.ttc"), shareTables=True)
+            for f in ttc.fonts:
+                f.close()
+
+        emoji_matches = glob.glob(os.path.join(emoji_root, "**", "NotoColorEmoji.ttf"), recursive=True)
+        if not emoji_matches:
+            raise RuntimeError(f"NotoColorEmoji.ttf not found under {emoji_root}")
+        ef = TTFont(emoji_matches[0], lazy=True)
+        set_family(ef, "Liberation Sans", "Regular")
+        ef.save(os.path.join(out_dir, "FlutterFallback-Emoji-LiberationSans.ttf"))
+        ef.close()
+        PYEOF
+      '';
 in
 {
   imports = [
@@ -58,15 +158,18 @@ in
   };
 
   fonts = {
-    # Populate /run/current-system/sw/share/X11/fonts so we can expose /usr/share/fonts
-    # for Linux ARM64 Flutter apps (e.g. LocalSend) whose prebuilt Flutter engine lacks
-    # fontconfig support (flutter/flutter#180235, NixOS/nixpkgs#573374) and scans
-    # /usr/share/fonts directly.
-    fontDir.enable = true;
+    # Disable nixpkgs default font bundle because graphical-desktop.nix enables
+    # it and pulls in CFF2 variable CJK fonts (NotoSansCJK-VF.otf.ttc), which
+    # break Flutter/Skia glyph rendering. Keep all non-VF default fonts below.
+    enableDefaultPackages = false;
     packages = with pkgs; [
+      dejavu_fonts
+      freefont_ttf
+      gyre-fonts
+      liberation_ttf
+      unifont
       noto-fonts
-      # Use static CJK fonts instead of CFF2 variable fonts (NotoSansCJK-VF.otf.ttc),
-      # which Flutter Linux apps (LocalSend, FlClash, etc.) fail to render glyphs from.
+      # Static CJK fonts instead of CFF2 variable fonts (NotoSansCJK-VF.otf.ttc).
       noto-fonts-cjk-sans-static
       noto-fonts-cjk-serif-static
       noto-fonts-color-emoji
@@ -277,12 +380,13 @@ in
 
   security.sudo.wheelNeedsPassword = lib.mkIf (!hasLocalInstall) false;
 
-  # Expose /usr/share/fonts for ARM64 Flutter apps whose Skia engine scans it directly,
-  # and place a desktop launcher for the graphical installer on Live USB media only.
+  # Expose curated /usr/share/fonts for ARM64 Flutter (< 3.50) apps whose Skia
+  # engine scans it directly without fontconfig, and place a desktop launcher
+  # for the graphical installer on Live USB media only.
   systemd.tmpfiles.rules =
     [
       "d /usr/share 0755 root root -"
-      "L+ /usr/share/fonts - - - - /run/current-system/sw/share/X11/fonts"
+      "L+ /usr/share/fonts - - - - ${flutterArm64Fonts}"
     ]
     ++ lib.optionals (!hasLocalInstall) [
       "d /home/nixos/Desktop 0755 nixos users -"
