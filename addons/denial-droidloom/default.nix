@@ -275,6 +275,8 @@ in
         # Gaokun3 (SC8280XP / msm_dpu): avoid primary zpos=255 covering overlay & cursor zpos=0
         export DENIAL_PLANES=off
         export DENIAL_NO_HARDWARE_CURSOR=1
+        # Use mobile shell profile on this tablet so touch/stylus taps automatically open the OSK
+        export DENIAL_SHELL_PROFILE=mobile
       '';
       environment.etc."denial/outputs.conf".text = lib.mkDefault ''
         # Huawei MateBook E Go (gaokun3) 12.35" 1600x2560 portrait panel:
